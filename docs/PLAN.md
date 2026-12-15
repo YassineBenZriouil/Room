@@ -5,7 +5,7 @@ Open a link and you are in an audio call with 2 to 4 people, with small games to
 ## Status
 | # | Phase | Status |
 |---|---|---|
-| 1 | Open a link and see who is there | Not started |
+| 1 | Open a link and see who is there | Done |
 | 2 | Audio call | Not started |
 | 3 | Call quality and devices | Not started |
 | 4 | Connection resilience | Not started |
@@ -59,7 +59,8 @@ Checked against the shipped types and code of `trystero`, `@trystero-p2p/nostr` 
 
 **Leaving and coming back**
 - `await room.leave()` tells the others straight away. Closing a tab does the same through `beforeunload`, which phones often skip.
-- If a connection just dies, the person leaves about 5 seconds after the browser reports it as disconnected.
+- If a connection just dies, the person leaves about 5 seconds after the browser reports it as disconnected (about 10 seconds in total, measured in phase 1).
+- **Going back into the same room within about a minute needs a page reload** (measured in phase 1). Trystero keeps one `peerId` per page load and relays repeat the last 60 seconds of messages, so the returning peer can get stuck on old offers: it took up to 68 seconds. After a reload it took under half a second, so "Join again" and "Try again" on a full room reload the page and go straight back in.
 - There is no "reconnecting" or "reconnected" event. A returning person is a new `onUserJoin` with the same `userId`.
 
 **Connection state**
@@ -97,13 +98,13 @@ Connection states, always shown as text:
 - Screens with the fake session: create, name, list, copy, leave, full.
 
 **Done when**
-- [ ] `typecheck`, `lint`, `test` and `build` pass.
-- [ ] Two separate browser profiles on one computer see each other's names through the real public relays.
-- [ ] "Leave" removes the person on the other side promptly. Closing the tab also removes them.
-- [ ] Refreshing does not leave a duplicate person in the list.
-- [ ] A fifth person sees "This room is full", and the four inside see no change.
-- [ ] With relays blocked, the app shows an error and "Try again", not an endless wait.
-- [ ] Both themes work at 360px wide and on desktop, and every control works from the keyboard.
+- [x] `typecheck`, `lint`, `test` and `build` pass.
+- [x] Two separate browser profiles on one computer see each other's names through the real public relays.
+- [x] "Leave" removes the person on the other side promptly. Closing the tab also removes them.
+- [x] Refreshing does not leave a duplicate person in the list.
+- [x] A fifth person sees "This room is full", and the four inside see no change.
+- [x] With relays blocked, the app shows an error and "Try again", not an endless wait.
+- [x] Both themes work at 360px wide and on desktop, and every control works from the keyboard.
 
 **Try it:** run `npm run dev`, create a room and copy the link. Open it in a **different browser or a private window**, not a second tab: tabs of one browser count as the same person. Use the `localhost` address.
 

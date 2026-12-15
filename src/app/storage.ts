@@ -1,0 +1,24 @@
+import { cleanName } from '../room/name';
+
+const NAME_KEY = 'room.name';
+const INSIDE_KEY = 'room.inside';
+
+// Storage can be switched off in a browser. The app then works, but forgets.
+function attempt<T>(action: () => T, fallback: T): T {
+  try {
+    return action();
+  } catch {
+    return fallback;
+  }
+}
+
+export const loadName = (): string => attempt(() => cleanName(localStorage.getItem(NAME_KEY) ?? ''), null) ?? '';
+export const saveName = (name: string): void => attempt(() => localStorage.setItem(NAME_KEY, name), undefined);
+
+/** The room this tab is in, so that a refresh goes straight back. */
+export const loadInside = (): string | null => attempt(() => sessionStorage.getItem(INSIDE_KEY), null);
+export const saveInside = (code: string | null): void =>
+  attempt(() => {
+    if (code === null) sessionStorage.removeItem(INSIDE_KEY);
+    else sessionStorage.setItem(INSIDE_KEY, code);
+  }, undefined);

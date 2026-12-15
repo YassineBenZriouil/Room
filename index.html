@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#000000" />
+    <!-- The room code is in the address, so it must never travel in a Referer header. -->
+    <meta name="referrer" content="no-referrer" />
+    <!-- Theme before first paint. localStorage.theme is dark, light or system. The two hex values
+         are --c-bg of each theme. src/theme.ts keeps the class in step afterwards. -->
+    <script>(function(){var t=null;try{t=localStorage.getItem('theme')}catch(e){}var l=t==='light'||(t!=='dark'&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.classList.toggle('light',l);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',l?'#f5f5f7':'#000000')})()</script>
+    <title>Room</title>
+    <meta name="description" content="Create a room, send the link and see who is there. For 2 to 4 people, with no account." />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

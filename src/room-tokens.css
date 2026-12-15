@@ -1,0 +1,9 @@
+/* Room's extension of the YBZ Design System. ybz-tokens.css is a verbatim copy of
+ * YBZ-Design-System/dist/css/tokens.css and is never edited; everything Room adds is a --room-*
+ * token here. Any literal colour belongs here too, with a value in both themes (none needed yet). */
+
+:root {
+  --room-header-height: 64px;
+  --room-line-height-tight: 1.15;
+  --room-copy-button-width: 104px;
+}

@@ -1,0 +1,154 @@
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from './App';
+import { createController, type Controller } from './app/controller';
+import { createFakeSession, type FakeSession } from './net/fakeSession';
+import { readHash } from './room/code';
+
+const CODE = 'AAAAAAAAAAAAAAAAAAAAAA';
+let sessions: FakeSession[] = [];
+let controller: Controller | null = null;
+const reloadPage = vi.fn();
+
+const session = () => {
+  const last = sessions.at(-1);
+  if (!last) throw new Error('no session');
+  return last;
+};
+const update = (change: Parameters<FakeSession['update']>[0]) => act(() => session().update(change));
+
+const open = (hash = '') => {
+  controller?.dispose();
+  history.replaceState(null, '', `/${hash}`);
+  controller = createController((options) => {
+    const created = createFakeSession(options);
+    sessions.push(created);
+    return created;
+  }, reloadPage);
+  render(<App controller={controller} />);
+};
+const joinAs = async (name: string) => {
+  const user = userEvent.setup();
+  open(`#${CODE}`);
+  await user.type(screen.getByLabelText('Your name'), `${name}{Enter}`);
+  return user;
+};
+const button = (name: string) => screen.getByRole('button', { name });
+
+beforeEach(() => {
+  sessions = [];
+  reloadPage.mockClear();
+});
+afterEach(() => {
+  controller?.dispose();
+  controller = null;
+});
+
+describe('screens', () => {
+  it('creates a room, then asks for a name', async () => {
+    const user = userEvent.setup();
+    open();
+    await user.click(button('Create a room'));
+    expect(readHash(location.hash).kind).toBe('room');
+    expect(screen.getByLabelText('Your name')).toBe(document.activeElement);
+    expect(sessions).toHaveLength(0);
+  });
+
+  it('explains a damaged link', () => {
+    open('#nope');
+    expect(screen.getByRole('heading', { name: 'This link is damaged' })).toBeTruthy();
+    expect(button('Create a room')).toBeTruthy();
+  });
+
+  it('checks the name on submit, then joins and remembers it', async () => {
+    const user = userEvent.setup();
+    open(`#${CODE}`);
+    const field = screen.getByLabelText('Your name');
+    await user.click(button('Join'));
+    expect(screen.getByRole('alert').textContent).toBe('Enter your name.');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(field);
+    await user.type(field, '  Ana ');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(button('Join'));
+    expect(session().options).toEqual({ code: CODE, name: 'Ana' });
+    expect(localStorage.getItem('room.name')).toBe('Ana');
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your room' }));
+  });
+
+  it('lists people, with me marked, and names as plain text', async () => {
+    await joinAs('Ana');
+    expect(screen.getByRole('status').textContent).toBe('Connecting');
+    update({ status: 'waiting' });
+    expect(screen.getByRole('status').textContent).toBe('Waiting for others. Share the link.');
+    update({ status: 'connected', others: [{ id: 'a', name: '<b>Sam</b>' }, { id: 'b', name: null }] });
+    expect(screen.getByRole('status').textContent).toBe('Connected');
+    const rows = within(screen.getByRole('list', { name: 'People in the room' })).getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual(['AnaYou', '<b>Sam</b>', 'Someone without a name']);
+    expect(screen.getByText('3 of 4')).toBeTruthy();
+  });
+
+  it('shows a blocked person without hiding the others, and the other-tab note', async () => {
+    await joinAs('Ana');
+    update({ status: 'connected', others: [{ id: 'a', name: 'Sam' }], someoneBlocked: true, openInAnotherTab: true });
+    expect(screen.getByRole('alert').textContent).toContain('Could not connect directly to someone');
+    expect(screen.getByText('Sam')).toBeTruthy();
+    expect(screen.getByText('You also have this room open in another tab.')).toBeTruthy();
+  });
+
+  it('copies the link, or shows it selected if the clipboard is blocked', async () => {
+    const user = await joinAs('Ana');
+    update({ status: 'waiting' });
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce();
+    await user.click(button('Copy link'));
+    expect(write).toHaveBeenCalledWith(location.href);
+    expect(button('Copied')).toBeTruthy();
+    write.mockRejectedValueOnce(new Error('blocked'));
+    await user.click(button('Copied'));
+    const field = screen.getByLabelText<HTMLInputElement>('Room link');
+    expect(field.value).toBe(location.href);
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionEnd).toBe(location.href.length);
+  });
+
+  it('leaves, and joins again through a new page load', async () => {
+    const user = await joinAs('Ana');
+    update({ status: 'waiting' });
+    await user.click(button('Leave'));
+    expect(session().leaveCalls()).toBe(1);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'You left' }));
+    await user.click(button('Join again'));
+    expect(reloadPage).toHaveBeenCalledOnce();
+    open(`#${CODE}`);
+    expect(session().options).toEqual({ code: CODE, name: 'Ana' });
+  });
+
+  it('offers to try again when the room is full', async () => {
+    const user = await joinAs('Ana');
+    update({ status: 'full' });
+    expect(screen.getByRole('heading', { name: 'This room is full' })).toBeTruthy();
+    await user.click(button('Try again'));
+    expect(reloadPage).toHaveBeenCalledOnce();
+  });
+
+  it.each(['relays', 'offline', 'timeout'] as const)('tries again without a reload when unavailable (%s)', async (reason) => {
+    const user = await joinAs('Ana');
+    update({ status: 'unavailable', reason });
+    expect(screen.getByRole('heading', { name: 'Could not connect' })).toBeTruthy();
+    await user.click(button('Try again'));
+    expect(reloadPage).not.toHaveBeenCalled();
+    expect(sessions).toHaveLength(2);
+    expect(screen.getByRole('status').textContent).toBe('Connecting');
+  });
+
+  it('goes straight back in after a refresh, but not after Leave', async () => {
+    const user = await joinAs('Ana');
+    controller?.dispose();
+    open(`#${CODE}`);
+    expect(sessions).toHaveLength(2);
+    await user.click(screen.getAllByRole('button', { name: 'Leave' }).at(-1)!);
+    open(`#${CODE}`);
+    expect(sessions).toHaveLength(2);
+  });
+});

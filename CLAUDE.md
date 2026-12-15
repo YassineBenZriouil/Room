@@ -1,0 +1,35 @@
+# CLAUDE.md
+
+Room: open a link and see who is in the room, for 2 to 4 people. Audio and small games come in later phases. It is a static web app with no backend: browsers connect directly to each other (WebRTC), and public Nostr relays only introduce them, through Trystero.
+
+`docs/PLAN.md` holds the decisions, the honest limits, the Trystero 0.27.0 facts and the ten phases. Read it before any change, work on one phase at a time, and update its status table.
+
+## Layout
+
+- `src/net/`: everything about the network. `types.ts` (the `RoomSession` interface), `status.ts` (the state table as one pure function), `trysteroSession.ts` (the real one), `fakeSession.ts` (for tests), `index.ts` (the way in).
+- `src/app/`: `controller.ts` decides the screen and owns the one open session, outside React. `storage.ts` wraps browser storage.
+- `src/room/`: pure rules for room codes and names.
+- `src/components/`, `src/App.tsx`: the screens. React reads sessions through `useSyncExternalStore`.
+- `src/ybz-tokens.css`: verbatim copy of `YBZ-Design-System/dist/css/tokens.css` (1.0.0). Never edit it. Room's own values are `--room-*` in `src/room-tokens.css`.
+
+## Network boundary
+
+- Only `src/net` may import Trystero; ESLint blocks it elsewhere.
+- Trystero stays pinned to an exact version. It was recently rewritten, so check the installed types, not memory or old examples.
+- `APP_ID` never changes after release. Nothing personal goes into code sent to relays; tests use names such as Ana and Sam.
+- Everything received from other people is checked before it is shown, and shown as plain text.
+
+## Commands
+
+`npm run dev`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm run preview`.
+
+To try it, use two browser profiles or a private window on `localhost`: tabs of one profile count as one person.
+
+## Rules
+
+- All commits go on `main`; no branches. No AI attribution in commit messages.
+- TypeScript only. Plain English, sentence case, no emoji.
+- YBZ Design System: black, white and greys; `#ff3b30` only for errors; no shadows, gradients or entrance animations; left-aligned text; every value from a token. Check dark and light, at 360px and on desktop.
+- The credit links to https://ybz.vercel.app. The UI never links a repository.
+- Browser checks are headless: never show a window or take focus. Playwright is not a dependency; run it from outside the repo. Stop only the processes you started, by their id.
+- Creating a repository, deploying or adding a paid service needs the user's approval.
