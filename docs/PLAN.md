@@ -1,0 +1,279 @@
+# Room: the plan
+
+Open a link and you are in an audio call with 2 to 4 people, with small games to play together. Room is a static web app with no backend of its own: browsers talk directly to each other, and public relays only introduce them.
+
+## Status
+| # | Phase | Status |
+|---|---|---|
+| 1 | Open a link and see who is there | Not started |
+| 2 | Audio call | Not started |
+| 3 | Call quality and devices | Not started |
+| 4 | Connection resilience | Not started |
+| 5 | Game framework and Connect 4 | Not started |
+| 6 | Draw and guess | Not started |
+| 7 | More games | Not started |
+| 8 | Mobile and PWA | Not started |
+| 9 | Accessibility, privacy and performance | Not started |
+| 10 | Ship | Not started |
+
+Every phase ends with something the user can try. Update this table when a phase is done.
+
+## Decisions
+| Decision | Why |
+|---|---|
+| **Trystero 0.27.0**, default Nostr strategy, exact version pinned | Connection setup with no server or account. 0.27 is a rewrite, so older examples are wrong. |
+| **All Trystero use in `src/net`** | The relay strategy can be swapped in one place. An ESLint rule blocks the import elsewhere. |
+| **Games are plug-ins with pure rules** | Rules are easy to test and know nothing about networking. |
+| **Vite, React 19, strict TypeScript ~6.0.3, Vitest, ESLint** | Same tooling as Keeply-Landing and Yallerie (Vitest setup: Yallerie). |
+| **YBZ Design System** | Copy `YBZ-Design-System/dist/css/tokens.css` unchanged to `src/ybz-tokens.css`, as Keeply-Landing does. Room-only values are `--room-*` tokens in their own file. |
+| **Black, white and grey; `#ff3b30` only for errors** | Speaking, muted and connected states use an icon, shape or text. No emoji. |
+| **Long random room code in the URL hash** | Browsers never send the hash to the web host. The code is the only key to the room: whoever has the link can join. |
+| **Neutral but unique `appId`**, such as `room-` plus a fixed random suffix | No personal name. It must be unique because public relays are shared by many apps. Never change it after release, or old and new versions cannot meet. |
+| **`identity: 'local'`** (Trystero's browser default) | A refresh keeps the same `userId`, so a person keeps their place. The cost: tabs of one browser profile count as one person, and the ID is the same in every room on that device. Phase 9 reviews this. |
+| **Maximum 4 people** | Each person sends their audio to every other person (a mesh). |
+
+Other project rules: credit links go to https://ybz.vercel.app, the UI never links a repository, and all work is on `main`.
+
+## Honest limits
+- **Strict networks may block direct connections.** Trystero's docs estimate 10 to 15% of connections. The fix is a TURN server, the one piece that may need a server, plus a small function to hand out short-lived credentials.
+- **IP addresses are visible.** People in a room can see each other's. Relays and the default STUN servers (Google and Cloudflare) see them too.
+- **Phones need HTTPS.** Not only for the microphone: Trystero needs browser crypto that exists only on HTTPS or `localhost`. A local `http://192.168...` address will not work, even in phase 1. Phone testing needs a deployment, which needs the user's approval.
+- **Mobile browsers may drop the call** when the phone locks or the app goes to the background.
+- **Games run by a host** must hand over or end if the host leaves.
+- **Public relays can be unavailable.** Then new people cannot join, but people already connected stay connected.
+- **The 4-person limit is a courtesy, not security.** Each browser enforces it for itself.
+
+## Trystero 0.27.0 facts to build on
+Checked against the shipped types and code of `trystero`, `@trystero-p2p/nostr` and `@trystero-p2p/core` 0.27.0, and the repository docs. Timings were read from the code, not measured. Check them again if the version changes.
+
+**Joining and people**
+- `joinRoom({appId, maxUsers, identity}, roomId)` takes two arguments and returns a `Room` at once. A second call for a room that is already open throws. React StrictMode mounts twice, so the room must live outside component rendering.
+- `await room.getSelf()` gives `{userId, peerId, ...}`. `userId` is the person; `peerId` is one page load in one tab. A refresh gives a new `peerId` and the same `userId`.
+- `room.onUserJoin` and `room.onUserLeave` fire per person, `room.onPeerJoin` and `room.onPeerLeave` per tab. Each returns an unsubscribe function. Join events do not repeat for late listeners unless `{replay: true}` is passed.
+- `room.getUsers()` lists other people only. **My own second tab is not in it and does not fire `onUserJoin`.** It does fire `onPeerJoin`, with my own `userId`, and it is in `room.getPeers()`.
+- `room.makeUserState('profile', ...)` is for names. Only the owner can write it. Set it right after `joinRoom`, and it arrives before `onUserJoin` fires on the other side.
+
+**Room full**
+- `maxUsers: 4` counts people, including me. Full rooms report `code: 'room-full'` through `room.onError`.
+- I was turned away only if `Object.keys(room.getPeers()).length === 0`. People already inside can also receive this code and must not see a "room full" screen.
+
+**Leaving and coming back**
+- `await room.leave()` tells the others straight away. Closing a tab does the same through `beforeunload`, which phones often skip.
+- If a connection just dies, the person leaves about 5 seconds after the browser reports it as disconnected.
+- There is no "reconnecting" or "reconnected" event. A returning person is a new `onUserJoin` with the same `userId`.
+
+**Connection state**
+- There is no single status to read. `room.ready` means only that the local identity is ready. `src/net` works the state out from `getRelaySockets()`, the list of peers and `room.onError`.
+- Useful error codes: `relay-failed` (every relay failed at start; it may never fire while the browser is offline, so a time limit is needed too), `peer-connect-failed` (found each other, but the direct connection was blocked), `handshake-failed`, `identity-failed`.
+- **"Nobody else is here" and "someone is here but has not been found yet" look the same.** The UI must not claim to know which one it is.
+
+## Phase 1: Open a link and see who is there
+**Goal:** open a link, a second browser joins, and both see who is there. No audio and no games.
+
+**What gets built**
+- Project setup: the tooling above, design tokens, dark and light themes, `CLAUDE.md`. Scripts: `dev`, `typecheck`, `lint`, `test`, `build`, `preview`.
+- Start screen: "Create a room", which makes a code with `crypto.getRandomValues` (at least 128 bits, URL-safe) and puts it in the hash. A damaged code gets a clear message.
+- Name entry before joining: trimmed, 1 to 24 characters, remembered in `localStorage`. Names from other people are checked in the same way (`validate` on `makeUserState`) and shown as plain text.
+- Room screen: list of people with "You" marked, "Copy link", and "Leave". If the clipboard is blocked, show the link ready to select.
+- `src/net`: a small `RoomSession` interface with `subscribe`, `getSnapshot`, `setName` and `leave`. It has a Trystero version and a fake version for tests. React reads it through `useSyncExternalStore`.
+- Changing the hash leaves the old room fully before joining the new one.
+- A short note if the same room is open in another tab of this browser: "You also have this room open in another tab."
+
+Connection states, always shown as text:
+
+| State | When | What the user sees |
+|---|---|---|
+| Joining | No relay socket is open yet | "Connecting", for 15 seconds at most |
+| Waiting | A relay is open, no other person connected | "Waiting for others. Share the link." |
+| Connected | At least one other person connected | "Connected" and the list |
+| Room full | `room-full` and zero peers | "This room is full", with "Try again". The session calls `leave()` first. |
+| Relays unavailable | `relay-failed`, the browser is offline, or the 15 seconds ran out | What happened, with "Try again" |
+| Connection blocked | `peer-connect-failed` and that person is still not connected | "Could not connect directly to someone", without hiding people who are connected |
+| Left | The user pressed "Leave" | "You left", with "Join again" |
+
+**Tests**
+- Pure logic: room codes, name rules (also for bad names from others), and every row of the state table, including `room-full` while connected, leave then return, and my own second tab.
+- Trystero adapter with a mocked `joinRoom`: joins once under StrictMode, waits for `leave()` before rejoining, removes its listeners.
+- Screens with the fake session: create, name, list, copy, leave, full.
+
+**Done when**
+- [ ] `typecheck`, `lint`, `test` and `build` pass.
+- [ ] Two separate browser profiles on one computer see each other's names through the real public relays.
+- [ ] "Leave" removes the person on the other side promptly. Closing the tab also removes them.
+- [ ] Refreshing does not leave a duplicate person in the list.
+- [ ] A fifth person sees "This room is full", and the four inside see no change.
+- [ ] With relays blocked, the app shows an error and "Try again", not an endless wait.
+- [ ] Both themes work at 360px wide and on desktop, and every control works from the keyboard.
+
+**Try it:** run `npm run dev`, create a room and copy the link. Open it in a **different browser or a private window**, not a second tab: tabs of one browser count as the same person. Use the `localhost` address.
+
+## Phase 2: Audio call
+**Goal:** people in a room can talk to each other.
+
+**What gets built**
+- "Join with microphone" and "Join without microphone". The browser asks for permission only after a click. Denied, missing and busy microphones each get a clear message, and the person can still listen.
+- Send with `room.addStream(stream)` to people already there, and with `{target: peerId}` on each `onPeerJoin`. Receive with `room.onPeerStream`. Streams are kept per `peerId`.
+- Audio from my own other tab is never sent or played, to avoid echo.
+- Mute by turning the track off (`track.enabled = false`), shared through `makeUserState` so everyone sees an icon and the word "Muted".
+- Speaking indicator from a local volume meter: a thicker outline and an icon, not a colour.
+- "Tap to hear the call" if the browser blocks automatic playback.
+- On leave, stop the microphone tracks so the browser's recording light goes off.
+
+**Tests:** microphone error mapping; mute state; speaking threshold with a short hold so it does not flicker; late joiner gets the stream; streams cleaned up on leave; own second tab ignored.
+
+**Done when**
+- [ ] Two browsers hear each other, and a person who joins third hears both and is heard by both.
+- [ ] Mute gives silence, and the other side shows "Muted".
+- [ ] The app works as a listener with the microphone denied.
+- [ ] The recording light goes off after "Leave".
+
+**Try it:** call between two browsers with headphones on. To try two real devices, a preview deployment is needed. **Needs the user's approval.** It is worth doing here: real phones and networks are the biggest unknown. Phase 10 lists the headers a deployment needs.
+
+## Phase 3: Call quality and devices
+**Goal:** the call sounds good, and people can fix common sound problems themselves.
+
+**What gets built**
+- Microphone picker with a live level, using `room.replaceTrack(oldTrack, newTrack)` so the call does not drop. A muted person stays muted.
+- Speaker picker where the browser supports it. If a device is unplugged, move to another one and say so.
+- Echo cancellation, noise suppression and automatic gain on by default, with a switch for each. Volume per person, kept on this device.
+- Connection quality per person as bars plus a word, from `room.ping(userId)` and the connection's `getStats()`.
+
+**Tests:** device choice and fallback; mute kept after a switch; quality levels from sample numbers; settings saved and restored.
+
+**Done when**
+- [ ] Switching microphones mid-call does not disconnect anyone.
+- [ ] Unplugging a headset keeps the call going or explains what to do.
+- [ ] Four people can talk for 15 minutes without a drop on a normal home network.
+
+**Try it:** switch between the laptop microphone and a headset during a call, and change one person's volume.
+
+## Phase 4: Connection resilience
+**Goal:** short network problems heal themselves, and long ones are explained.
+
+**What gets built**
+- "Reconnecting" for a person who vanished without pressing "Leave". `src/net` sends a short goodbye with `makeAction` before leaving, so a real leave is shown at once. Otherwise the person stays in the list for a short time, then is removed. Trystero does not reserve the place, so a newcomer may take it.
+- Retry with growing waits when the relays fail, and at once when the browser comes back online.
+- Incomplete groups: when people join at the same moment, A may reach B but not C. Each person shares who they can reach, so the app can say "Ana and Sam cannot hear each other" and retry. Two people taking the last place at once both get a clear result.
+- Optional `turnConfig`, read from settings and empty by default. No long-lived TURN password in the code.
+
+**Tests:** goodbye versus drop; hold, return and expiry with fake timers; retry waits; incomplete group detection; last-place race.
+
+**Done when**
+- [ ] Wi-Fi off for 10 seconds and on again brings the call back without a refresh.
+- [ ] A refresh during a call returns the person to the same place, with their name.
+- [ ] A blocked connection gives a plain explanation, not silence.
+- [ ] If tests show TURN is needed, the options and their cost are given to the user. **Adding a TURN service needs the user's approval.**
+
+**Try it:** turn Wi-Fi off and on during a call, then refresh one browser.
+
+## Phase 5: Game framework and Connect 4
+**Goal:** play a full game of Connect 4 while talking, and have a base for more games.
+
+**What gets built**
+- Game contract, with no networking inside: `id`, `name`, player counts, `setup(players, seed)`, `applyMove(state, move, player)` and `result(state)`. Illegal moves are refused, and state is plain JSON.
+- Game table: choose a game, take a seat, watch if there are no seats, play again, stop.
+- One host per game. Players send moves with `makeAction`; the host checks them and publishes the result with `makeState`, including a game ID, a move number and the current host.
+- Handover: the shared state stays in the room when the host leaves, so the next seated player, in a fixed order, takes over from it. A player who drops keeps their seat for the phase 4 hold time.
+- Trystero's `roles()` plug-in is not used. Its admin is permanent and cannot be handed over, and it adds the host's ID to the room code. This means a modified browser could cheat, which is accepted for a game among friends.
+- Connect 4: solid discs against ring discs, the winning line marked by shape, and full keyboard play.
+
+**Tests:** Connect 4 wins in all directions, draw, full column, wrong turn. Framework: duplicate and late moves, unknown player, late watcher, handover, two people starting a game at once. A lint rule stops games importing `src/net`.
+
+**Done when**
+- [ ] Two people finish a game and play again while in the call, and a third can watch.
+- [ ] Refreshing in the middle of a game brings the player back to it.
+- [ ] The host leaving does not freeze the game.
+
+**Try it:** play Connect 4 in two browsers and refresh one halfway through.
+
+## Phase 6: Draw and guess
+**Goal:** one person draws, the others guess, for 2 to 4 people.
+
+**What gets built**
+- Rounds with a drawer, a choice of three words, a timer, typed guesses and scores, using an original family-friendly word list.
+- Canvas with pen sizes, eraser, undo and clear, in ink that is readable in both themes. Works with mouse, finger and pen.
+- Strokes sent in small groups with `makeAction`. They are not stored in `makeState`, which is limited to 16 KiB by default. A late joiner gets the drawing so far from the drawer.
+- The secret word stays in the drawer's browser, which also checks the guesses. Shared state holds only the word length.
+- The framework grows to support private information and timers. If the drawer leaves, the round ends and the next one starts.
+
+**Tests:** guess matching (case, accents, spaces); scoring; turn order when people leave; timer; stroke packing and redrawing; the word never appears in shared state.
+
+**Done when**
+- [ ] A full game works with three people, and drawing feels live.
+- [ ] A late joiner sees the current drawing.
+- [ ] The word cannot be found in the messages sent to guessers.
+
+**Try it:** play one round with three browser profiles, or with a friend if a preview is online.
+
+## Phase 7: More games
+**Goal:** prove the framework by adding two different games.
+
+**What gets built**
+- Two games, **chosen by the user** at the start of the phase. Suggestions: Dots and Boxes (2 to 4 players, taking turns) and a quick quiz (everyone answers at once).
+- Game picker that shows player counts and which games fit the people present. Games load only when chosen.
+- `docs/ADDING_A_GAME.md`: a short guide based on what these two games needed.
+
+**Tests:** full rules tests for each game, plus one shared test set that every game must pass (JSON state, illegal moves refused, always ends, someone leaves).
+
+**Done when**
+- [ ] Both games can be played from start to finish and pass the shared tests.
+- [ ] Neither game needed changes in `src/net`.
+
+**Try it:** play each new game once with the largest group available.
+
+## Phase 8: Mobile and PWA
+**Goal:** Room works well on a phone and can be added to the home screen.
+
+**What gets built**
+- Phone layouts for the call and every game, 44px touch targets, safe areas, and no page scrolling while drawing.
+- "Share" through the phone's own share sheet, with "Copy link" as the fallback.
+- Screen kept on during a call where supported. On return from the background, check the connection and rejoin if needed. Also handle phone calls and Bluetooth changes.
+- App manifest, icons and a small service worker for the app files. Offline, it says a call needs a connection.
+
+**Tests:** wake lock and return-from-background logic with mocks; share fallback; screens at 360, 375 and 390px; service worker updates to a new version.
+
+**Done when**
+- [ ] On a real iPhone and a real Android phone: join, talk, play and leave. Any device not tested is written down.
+- [ ] Locking the phone and coming back either keeps the call or rejoins it, with a clear message.
+
+**Try it:** open the link on a phone. This needs an HTTPS deployment. **Needs the user's approval**, if not already given in phase 2.
+
+## Phase 9: Accessibility, privacy and performance
+**Goal:** check the whole app closely and fix what is found. Basic checks are already part of every phase.
+
+**What gets built**
+- Accessibility: full keyboard and VoiceOver pass, join and leave announcements that do not interrupt, reduced motion, contrast, and the YBZ adoption checklist.
+- Privacy: a short page in plain words about what relays, STUN servers and other people can see, and what stays on the device. Decide whether to keep the permanent `userId` or make it new per room. "Forget me on this device" clears the name, settings and identity (`clearUserIdentity(appId)`).
+- Safety: limits on message size and rate, and checks on everything received from other people.
+- Performance: smaller first load, no memory growth in long calls, sensible processor use with four people. Final security headers, tested on the production build.
+
+**Tests:** automated accessibility checks; broken and oversized messages; "Forget me" leaves nothing behind; a first-load size limit in the build.
+
+**Done when**
+- [ ] A call and a game can be completed with only a keyboard, and with VoiceOver.
+- [ ] The only outside connections are the relays, STUN and other people in the room.
+- [ ] A one-hour call with four people stays stable.
+
+**Try it:** use the app without a mouse, then read the privacy page and say if anything is unclear.
+
+## Phase 10: Ship
+**Goal:** Room is public, documented and easy to share.
+
+**What gets built**
+- README with dark and light screenshots, a short demo, the honest limits and the website link. Link preview image and page details.
+- `vercel.json`. **Do not copy the headers from Keeply-Landing:** they block the microphone and every relay. Room needs `microphone=(self)` and `connect-src 'self' wss:`. Check the pinned Trystero version and its relays one last time.
+
+Publishing steps, **each needing the user's approval:**
+
+1. Create the public repository and push.
+2. Deploy to https://ybz-room.vercel.app.
+3. Set the repository's Website field to that address.
+4. Add Room to the portfolio at https://ybz.vercel.app.
+
+**Tests:** the full test suite and the build; then a check of the live site: headers, microphone, two people on different networks, one full game.
+
+**Done when**
+- [ ] Two people on different networks talk and play on the live site.
+- [ ] README, website and portfolio links all work, and the app itself links no repository.
+
+**Try it:** send the link to a friend and play a game.
