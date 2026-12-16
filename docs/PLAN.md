@@ -6,7 +6,7 @@ Open a link and you are in an audio call with 2 to 4 people, with small games to
 | # | Phase | Status |
 |---|---|---|
 | 1 | Open a link and see who is there | Done |
-| 2 | Audio call | Not started |
+| 2 | Audio call | Done |
 | 3 | Call quality and devices | Not started |
 | 4 | Connection resilience | Not started |
 | 5 | Game framework and Connect 4 | Not started |
@@ -62,6 +62,12 @@ Checked against the shipped types and code of `trystero`, `@trystero-p2p/nostr` 
 - If a connection just dies, the person leaves about 5 seconds after the browser reports it as disconnected (about 10 seconds in total, measured in phase 1).
 - **Going back into the same room within about a minute needs a page reload** (measured in phase 1). Trystero keeps one `peerId` per page load and relays repeat the last 60 seconds of messages, so the returning peer can get stuck on old offers: it took up to 68 seconds. After a reload it took under half a second, so "Join again" and "Try again" on a full room reload the page and go straight back in.
 - There is no "reconnecting" or "reconnected" event. A returning person is a new `onUserJoin` with the same `userId`.
+
+**Audio** (checked in phase 2)
+- `addStream` without a target also sends to my own other tabs, so always pass `{target: peerId}`. `onPeerStream` gives the `peerId` and `userId`.
+- Two people who both send at the moment they meet connect without trouble: Trystero handles the colliding offers.
+- Chromium lets a refreshed page open the microphone again without asking only if the permission was saved. Otherwise the person comes back as a listener, with "Turn on microphone".
+- The microphone state is shared per person, but sound is sent per tab. With the same room open in two tabs, others hear both microphones and see the state of the tab that changed last.
 
 **Connection state**
 - There is no single status to read. `room.ready` means only that the local identity is ready. `src/net` works the state out from `getRelaySockets()`, the list of peers and `room.onError`.
@@ -123,10 +129,10 @@ Connection states, always shown as text:
 **Tests:** microphone error mapping; mute state; speaking threshold with a short hold so it does not flicker; late joiner gets the stream; streams cleaned up on leave; own second tab ignored.
 
 **Done when**
-- [ ] Two browsers hear each other, and a person who joins third hears both and is heard by both.
-- [ ] Mute gives silence, and the other side shows "Muted".
-- [ ] The app works as a listener with the microphone denied.
-- [ ] The recording light goes off after "Leave".
+- [x] Two browsers hear each other, and a person who joins third hears both and is heard by both.
+- [x] Mute gives silence, and the other side shows "Muted".
+- [x] The app works as a listener with the microphone denied.
+- [x] The recording light goes off after "Leave". (Checked in a headless browser: the microphone track ends at once. The light itself was not seen.)
 
 **Try it:** call between two browsers with headphones on. To try two real devices, a preview deployment is needed. **Needs the user's approval.** It is worth doing here: real phones and networks are the biggest unknown. Phase 10 lists the headers a deployment needs.
 

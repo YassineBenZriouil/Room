@@ -6,4 +6,6 @@
   --room-header-height: 64px;
   --room-line-height-tight: 1.15;
   --room-copy-button-width: 104px;
+  --room-mic-button-width: 92px;
+  --room-speaking-outline: 3px;
 }

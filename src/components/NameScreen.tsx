@@ -2,16 +2,15 @@ import { useRef, useState, type FormEvent } from 'react';
 import { loadName } from '../app/storage';
 import { cleanName, nameError } from '../room/name';
 
-export default function NameScreen({ onJoin }: { onJoin: (name: string) => void }) {
+export default function NameScreen({ onJoin }: { onJoin: (name: string, withMic: boolean) => void }) {
   const [value, setValue] = useState(loadName);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  const join = (withMic: boolean) => {
     const name = cleanName(value);
     if (name !== null) {
-      onJoin(name);
+      onJoin(name, withMic);
       return;
     }
     setError(nameError(value));
@@ -22,6 +21,11 @@ export default function NameScreen({ onJoin }: { onJoin: (name: string) => void 
     field.classList.remove('shake');
     void field.offsetWidth;
     field.classList.add('shake');
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    join(true);
   };
 
   return (
@@ -55,10 +59,16 @@ export default function NameScreen({ onJoin }: { onJoin: (name: string) => void 
       </div>
       <div className="actions">
         <button type="submit" className="btn btn-primary">
-          Join
+          Join with microphone
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => join(false)}>
+          Join without microphone
         </button>
       </div>
-      <p className="note">Room connects people directly, so others in the room can see your IP address.</p>
+      <p className="note">
+        Without a microphone you can still listen. Room connects people directly, so others in the room can see your IP
+        address.
+      </p>
     </form>
   );
 }

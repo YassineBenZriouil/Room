@@ -1,7 +1,7 @@
 import { getRelaySockets, joinRoom } from 'trystero';
 import { isCleanName } from '../room/name';
 import { deriveStatus, wasTurnedAway, type RoomFacts } from './status';
-import type { Connect, Person, RoomSnapshot } from './types';
+import type { Connect, Mic, Person, RemoteStream, RoomSnapshot } from './types';
 
 /**
  * Never change this after release: versions with different IDs cannot meet. It also decides which
@@ -17,6 +17,7 @@ const POLL_MS = 500;
 const BLOCKED_MEMORY_MS = 90_000;
 
 type Profile = { name: string };
+type Voice = { mic: Mic };
 type Room = ReturnType<typeof joinRoom>;
 
 // Trystero throws if a room is opened while it is still open, so each join waits for the
@@ -25,6 +26,8 @@ let previousLeave: Promise<unknown> = Promise.resolve();
 
 const hasOpenRelay = () =>
   Object.values(getRelaySockets()).some((socket) => socket.readyState === WebSocket.OPEN);
+
+const isMic = (value: unknown): value is Mic => value === 'on' || value === 'muted' || value === 'off';
 
 export const connectWithTrystero: Connect = ({ code, name }) => {
   const listeners = new Set<() => void>();
@@ -36,7 +39,14 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   let room: Room | null = null;
   let readName: (id: string) => string | null = () => null;
   let writeName: (next: string) => void = () => {};
+  let readMic: (id: string) => Mic | null = () => null;
+  let writeMic: (next: Mic) => void = () => {};
+  // One stream per tab of another person.
+  const streams = new Map<string, RemoteStream>();
+  let outgoing: MediaStream | null = null;
+  const sentTo = new Set<string>();
   let selfName = name;
+  let selfMic: Mic = 'off';
   let selfId: string | null = null;
   let ended: RoomFacts['ended'] = null;
   let broken: RoomFacts['broken'] = window.isSecureContext === false ? 'insecure' : null;
@@ -47,7 +57,7 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   const readOthers = (): Person[] => {
     const ids = room ? Object.keys(room.getUsers()) : [];
     for (const id of ids) if (!order.includes(id)) order.push(id);
-    return order.filter((id) => ids.includes(id)).map((id) => ({ id, name: readName(id) }));
+    return order.filter((id) => ids.includes(id)).map((id) => ({ id, name: readName(id), mic: readMic(id) }));
   };
 
   const read = (): RoomSnapshot => {
@@ -81,12 +91,31 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
 
   let snapshot = read();
 
+  const tellListeners = () => {
+    for (const listener of [...listeners]) listener();
+  };
+
+  /** Sends my microphone to every connected tab that does not have it yet, but never to my own. */
+  const sendStream = () => {
+    if (!room || !outgoing || leaving || selfId === null) return;
+    const stream = outgoing;
+    for (const [peerId, { userId }] of Object.entries(room.getPeers())) {
+      if (userId === selfId || sentTo.has(peerId)) continue;
+      sentTo.add(peerId);
+      room.addStream(stream, { target: peerId }).catch(() => {
+        // Tried again at the next refresh, if the person is still here.
+        if (outgoing === stream) sentTo.delete(peerId);
+      });
+    }
+  };
+
   const refresh = () => {
+    sendStream();
     const next = read();
     // React compares snapshots by identity, so an unchanged one must stay the same object.
     if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
     snapshot = next;
-    for (const listener of [...listeners]) listener();
+    tellListeners();
   };
 
   const stop = () => {
@@ -96,6 +125,9 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   const closeRoom = (): Promise<void> => {
     if (leaving) return leaving;
     stop();
+    streams.clear();
+    sentTo.clear();
+    outgoing = null;
     const done = room ? room.leave().catch(() => {}) : Promise.resolve();
     leaving = done;
     previousLeave = Promise.all([previousLeave, done]);
@@ -130,15 +162,40 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       };
       writeName(selfName);
 
+      const voice = joined.makeUserState<Voice>('voice', null, {
+        maxBytes: 64,
+        validate: (next) => next !== null && Object.keys(next).length === 1 && isMic(next.mic),
+      });
+      readMic = (id) => {
+        const value = voice.get(id);
+        return value && isMic(value.mic) ? value.mic : null;
+      };
+      writeMic = (next) => {
+        voice.set({ mic: next }).catch(() => {});
+      };
+      writeMic(selfMic);
+
       cleanups.push(
         profile.onChange(refresh),
+        voice.onChange(refresh),
         joined.onUserJoin(refresh),
         joined.onUserLeave(refresh),
         joined.onPeerJoin(({ peerId }) => {
           blocked.delete(peerId);
           refresh();
         }),
-        joined.onPeerLeave(refresh),
+        joined.onPeerLeave(({ peerId }) => {
+          sentTo.delete(peerId);
+          const wasHeard = streams.delete(peerId);
+          refresh();
+          if (wasHeard) tellListeners();
+        }),
+        joined.onPeerStream((stream, { peerId, userId }) => {
+          // My own other tab would only be an echo of me.
+          if (userId === selfId) return;
+          streams.set(peerId, { peerId, personId: userId, stream });
+          tellListeners();
+        }),
         joined.onError((error) => {
           switch (error.code) {
             case 'room-full':
@@ -204,6 +261,18 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       writeName(next);
       refresh();
     },
+    setStream: (next) => {
+      if (leaving) return;
+      if (outgoing && outgoing !== next) room?.removeStream(outgoing);
+      if (outgoing !== next) sentTo.clear();
+      outgoing = next;
+      sendStream();
+    },
+    setMic: (next) => {
+      selfMic = next;
+      if (!leaving) writeMic(next);
+    },
+    getStreams: () => [...streams.values()].filter(({ personId }) => personId !== selfId),
     leave: () => {
       ended = 'left';
       const done = closeRoom();

@@ -187,6 +187,16 @@ h1 {
   min-width: var(--room-copy-button-width);
 }
 
+/* Keeps its width between "Mute" and "Unmute". */
+.btn-mic {
+  min-width: var(--room-mic-button-width);
+}
+
+.btn[aria-disabled='true'] {
+  opacity: var(--ybz-state-opacity-disabled);
+  cursor: default;
+}
+
 .btn-ghost {
   background: var(--ybz-button-ghost-bg);
   border-color: var(--ybz-button-ghost-border);
@@ -308,9 +318,41 @@ h1 {
 .people li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--ybz-space-3);
-  min-height: var(--ybz-size-touch-target);
+  padding: var(--ybz-space-3) 0;
+}
+
+/* Who is speaking: a thicker ring, another icon and another word. The ring is an outline, so
+ * nothing moves. */
+.voice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ybz-size-touch-target-min);
+  height: var(--ybz-size-touch-target-min);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-input);
+  border-radius: var(--ybz-radius-pill);
+  color: var(--ybz-color-text-secondary);
+}
+
+.voice[data-speaking='true'] {
+  border-color: transparent;
+  outline: var(--room-speaking-outline) solid var(--ybz-color-text-primary);
+  outline-offset: calc(-1 * var(--ybz-border-width-hairline));
+  color: var(--ybz-color-text-primary);
+}
+
+.person {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.voice-text {
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-body-size);
 }
 
 .people li + li {
@@ -323,7 +365,6 @@ h1 {
 
 .name {
   min-width: 0;
-  padding: var(--ybz-space-2) 0;
   font-size: var(--ybz-type-title-size);
   font-weight: var(--ybz-type-title-weight);
   letter-spacing: var(--ybz-type-title-tracking);

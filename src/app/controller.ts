@@ -1,27 +1,32 @@
-// Which screen is shown, and the one open session. It lives outside React, so StrictMode's double
+// Which screen is shown, and the one open session with its call. It lives outside React, so StrictMode's double
 // mounting and re-renders can never join a room twice.
-import type { Connect, RoomSession } from '../net/types';
+import { startCall, type Call, type StartCall } from '../audio/call';
+import type { Connect, Mic, RoomSession } from '../net/types';
 import { createRoomCode, readHash } from '../room/code';
-import { loadInside, loadName, saveInside, saveName } from './storage';
+import { loadInside, loadMic, loadName, saveInside, saveMic, saveName } from './storage';
 
 export type View =
   | { screen: 'start' }
   | { screen: 'damaged' }
   | { screen: 'name'; code: string }
-  | { screen: 'room'; code: string; session: RoomSession };
+  | { screen: 'room'; code: string; session: RoomSession; call: Call };
 
 export interface Controller {
   subscribe: (listener: () => void) => () => void;
   getView: () => View;
   createRoom: () => void;
-  /** The name must already be clean. */
-  join: (name: string) => void;
+  /** The name must already be clean. Call it from a click, so the browser may ask for the microphone. */
+  join: (name: string, withMic: boolean) => void;
   joinAgain: () => void;
   leave: () => void;
   dispose: () => void;
 }
 
-export function createController(connect: Connect, reloadPage = () => location.reload()): Controller {
+export function createController(
+  connect: Connect,
+  reloadPage = () => location.reload(),
+  openCall: StartCall = startCall,
+): Controller {
   const listeners = new Set<() => void>();
   const joinedHere = new Set<string>();
   let view: View = { screen: 'start' };
@@ -32,12 +37,16 @@ export function createController(connect: Connect, reloadPage = () => location.r
   };
 
   const closeSession = () => {
-    if (view.screen === 'room') void view.session.leave();
+    if (view.screen !== 'room') return;
+    // First, so the recording light goes off at once.
+    view.call.stop();
+    void view.session.leave();
   };
 
-  const enter = (code: string, name: string) => {
+  const enter = (code: string, name: string, choice: Mic, mayAsk: boolean) => {
     closeSession();
     saveInside(code);
+    saveMic(choice);
     // Trystero keeps one peerId per page load, and relays repeat the last minute of messages. Going
     // back into a room as the same peer can therefore get stuck on old offers for a minute. A new
     // page load is a new peer, and followHash() brings it straight back in.
@@ -46,7 +55,8 @@ export function createController(connect: Connect, reloadPage = () => location.r
       return;
     }
     joinedHere.add(code);
-    show({ screen: 'room', code, session: connect({ code, name }) });
+    const session = connect({ code, name });
+    show({ screen: 'room', code, session, call: openCall(session, { choice, mayAsk, onChoice: saveMic }) });
   };
 
   const followHash = () => {
@@ -56,7 +66,7 @@ export function createController(connect: Connect, reloadPage = () => location.r
     if (route.kind === 'room') {
       const name = loadName();
       if (name && loadInside() === route.code) {
-        enter(route.code, name);
+        enter(route.code, name, loadMic(), false);
         return;
       }
       saveInside(null);
@@ -80,17 +90,17 @@ export function createController(connect: Connect, reloadPage = () => location.r
       location.hash = createRoomCode();
       followHash();
     },
-    join: (name) => {
+    join: (name, withMic) => {
       if (view.screen !== 'name') return;
       saveName(name);
-      enter(view.code, name);
+      enter(view.code, name, withMic ? 'on' : 'off', true);
     },
     joinAgain: () => {
       if (view.screen !== 'room') return;
       const { status, selfName } = view.session.getSnapshot();
       // No relay was reached, so a reload would only risk losing the page as well.
       if (status === 'unavailable') joinedHere.delete(view.code);
-      enter(view.code, selfName);
+      enter(view.code, selfName, view.call.getChoice(), true);
     },
     leave: () => {
       saveInside(null);

@@ -4,6 +4,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { createController } from '../app/controller';
+import { fakeStream } from '../audio/fakeMedia';
 import { APP_ID, connectWithTrystero } from './trysteroSession';
 
 const net = vi.hoisted(() => ({ joinRoom: vi.fn(), getRelaySockets: vi.fn() }));
@@ -24,14 +25,21 @@ function makeRoom(code: string) {
   };
   const peers: Record<string, string> = {};
   const names: Record<string, unknown> = {};
+  const voices: Record<string, unknown> = {};
+  const streamHandlers = new Set<(stream: MediaStream, context: { peerId: string; userId: string }) => void>();
   let finishLeave = () => {};
   const room = {
     peers,
     names,
+    voices,
     validate: (() => false) as (value: unknown) => boolean,
+    validateVoice: (() => false) as (value: unknown) => boolean,
     set: vi.fn(() => Promise.resolve()),
+    setVoice: vi.fn(() => Promise.resolve()),
     emit: (event: string, value: unknown = {}) => act(() => handlers[event]?.forEach((handler) => handler(value))),
-    listenerCount: () => Object.values(handlers).reduce((sum, set) => sum + set.size, 0),
+    emitStream: (stream: MediaStream, peerId: string) =>
+      act(() => streamHandlers.forEach((handler) => handler(stream, { peerId, userId: peers[peerId] ?? '' }))),
+    listenerCount: () => Object.values(handlers).reduce((sum, set) => sum + set.size, streamHandlers.size),
     finishLeave: () => finishLeave(),
     api: {
       onUserJoin: on('userJoin'),
@@ -47,7 +55,17 @@ function makeRoom(code: string) {
             .filter((userId) => userId !== 'me')
             .map((userId) => [userId, {}]),
         ),
-      makeUserState: (_: string, __: unknown, config: { validate: (value: unknown) => boolean }) => {
+      addStream: vi.fn<(stream: MediaStream, options: { target: string }) => Promise<void>>(() => Promise.resolve()),
+      removeStream: vi.fn(),
+      onPeerStream: (handler: (stream: MediaStream, context: { peerId: string; userId: string }) => void) => {
+        streamHandlers.add(handler);
+        return () => streamHandlers.delete(handler);
+      },
+      makeUserState: (key: string, __: unknown, config: { validate: (value: unknown) => boolean }) => {
+        if (key === 'voice') {
+          room.validateVoice = config.validate;
+          return { get: (id: string) => voices[id] ?? null, set: room.setVoice, onChange: on('voice') };
+        }
         room.validate = config.validate;
         return { get: (id: string) => names[id] ?? null, set: room.set, onChange: on('profile') };
       },
@@ -145,7 +163,7 @@ describe('the Trystero session', () => {
     room().emit('peerJoin', { peerId: 'me-2' });
     expect(session.getSnapshot()).toMatchObject({ status: 'waiting', others: [], openInAnotherTab: true });
     delete room().peers['me-2'];
-    room().emit('peerLeave');
+    room().emit('peerLeave', {});
     expect(session.getSnapshot().openInAnotherTab).toBe(false);
   });
 
@@ -231,8 +249,75 @@ describe('the Trystero session', () => {
   it('keeps the same snapshot object while nothing changes', async () => {
     const session = await start();
     const before = session.getSnapshot();
-    room().emit('peerLeave');
+    room().emit('peerLeave', {});
     expect(session.getSnapshot()).toBe(before);
+  });
+});
+
+describe('audio', () => {
+  const targets = () => room().api.addStream.mock.calls.map(([, options]) => options.target);
+
+  it('sends my microphone to people here and to late joiners, once each, but not to my other tab', async () => {
+    const session = await start();
+    const { stream } = fakeStream();
+    Object.assign(room().peers, { p1: 'sam', 'me-2': 'me' });
+    room().emit('peerJoin', { peerId: 'p1' });
+    expect(targets()).toEqual([]);
+    session.setStream(stream);
+    expect(targets()).toEqual(['p1']);
+    room().peers['p2'] = 'lea';
+    room().emit('peerJoin', { peerId: 'p2' });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(targets()).toEqual(['p1', 'p2']);
+  });
+
+  it('tries again when sending fails', async () => {
+    const session = await start();
+    room().peers['p1'] = 'sam';
+    room().api.addStream.mockRejectedValueOnce(new Error('not yet'));
+    session.setStream(fakeStream().stream);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(targets()).toEqual(['p1', 'p1']);
+  });
+
+  it('keeps one stream per tab of other people, and drops my own other tab', async () => {
+    const session = await start();
+    const listener = vi.fn();
+    session.subscribe(listener);
+    Object.assign(room().peers, { p1: 'sam', 'me-2': 'me' });
+    const { stream } = fakeStream();
+    room().emitStream(stream, 'p1');
+    room().emitStream(fakeStream().stream, 'me-2');
+    expect(session.getStreams()).toEqual([{ peerId: 'p1', personId: 'sam', stream }]);
+    expect(listener).toHaveBeenCalled();
+    delete room().peers['p1'];
+    room().emit('peerLeave', { peerId: 'p1' });
+    expect(session.getStreams()).toEqual([]);
+  });
+
+  it('shares and reads the microphone state, and refuses a bad one', async () => {
+    const session = await start();
+    expect(room().setVoice).toHaveBeenLastCalledWith({ mic: 'off' });
+    session.setMic('muted');
+    expect(room().setVoice).toHaveBeenLastCalledWith({ mic: 'muted' });
+    room().peers['p1'] = 'sam';
+    room().voices['sam'] = { mic: 'muted' };
+    room().emit('voice');
+    expect(session.getSnapshot().others).toEqual([{ id: 'sam', name: null, mic: 'muted' }]);
+    expect(room().validateVoice({ mic: 'on' })).toBe(true);
+    for (const bad of [null, {}, { mic: 'loud' }, { mic: 'on', extra: 1 }]) {
+      expect(room().validateVoice(bad)).toBe(false);
+    }
+  });
+
+  it('drops every stream on leave, and sends nothing afterwards', async () => {
+    const session = await start();
+    room().peers['p1'] = 'sam';
+    room().emitStream(fakeStream().stream, 'p1');
+    void session.leave();
+    expect(session.getStreams()).toEqual([]);
+    session.setStream(fakeStream().stream);
+    expect(targets()).toEqual([]);
   });
 });
 
@@ -247,13 +332,13 @@ describe('the app with the Trystero session', () => {
       </StrictMode>,
     );
     await user.type(screen.getByLabelText('Your name'), 'Ana');
-    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await user.click(screen.getByRole('button', { name: 'Join without microphone' }));
     await flush();
     expect(net.joinRoom).toHaveBeenCalledOnce();
 
     history.replaceState(null, '', `#${CODE_2}`);
     act(() => void window.dispatchEvent(new Event('hashchange')));
-    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await user.click(screen.getByRole('button', { name: 'Join without microphone' }));
     await flush();
     expect(log).toEqual([`join ${CODE}`, `leave ${CODE}`]);
     room(0).finishLeave();

@@ -2,7 +2,7 @@
   "name": "room",
   "private": true,
   "version": "0.1.0",
-  "description": "Open a link and see who is there: a small room for 2 to 4 people, with no server of its own.",
+  "description": "Open a link and talk: a small audio room for 2 to 4 people, with no server of its own.",
   "type": "module",
   "scripts": {
     "dev": "vite",

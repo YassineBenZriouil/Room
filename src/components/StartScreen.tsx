@@ -6,7 +6,7 @@ export default function StartScreen({ onCreate }: { onCreate: () => void }) {
       <h1 tabIndex={-1} data-focus>
         Start a room
       </h1>
-      <p className="lede">Create a room, send the link, and see who is there. Up to {MAX_PEOPLE} people, no account.</p>
+      <p className="lede">Create a room, send the link, and talk. Up to {MAX_PEOPLE} people, no account.</p>
       <div className="actions">
         <button type="button" className="btn btn-primary" onClick={onCreate}>
           Create a room

@@ -1,10 +1,13 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { MAX_PEOPLE, type RoomSession, type RoomSnapshot, type UnavailableReason } from '../net';
+import type { Call } from '../audio/call';
+import type { MicProblem } from '../audio/microphone';
+import { MAX_PEOPLE, type Mic, type RoomSession, type RoomSnapshot, type UnavailableReason } from '../net';
 import CopyLink from './CopyLink';
 import Icon, { type IconName } from './Icon';
 
 interface Props {
   session: RoomSession;
+  call: Call;
   onLeave: () => void;
   onJoinAgain: () => void;
   onCreate: () => void;
@@ -17,6 +20,41 @@ const UNAVAILABLE: Record<UnavailableReason, string> = {
   insecure: 'Room works only on an HTTPS address or on localhost. Open it there, then try again.',
   setup: 'This browser could not set up the room. Check that site storage is allowed, then try again.',
 };
+
+const MIC_PROBLEM: Record<MicProblem, string> = {
+  denied: 'The microphone is blocked. Allow it for this page in your browser or system settings, then try again.',
+  missing: 'No microphone was found. Connect one, then try again.',
+  busy: 'The microphone could not start. Another app may be using it. Close that app, then try again.',
+  unsupported: 'This browser cannot use a microphone here. Try another browser.',
+  lost: 'The microphone stopped working. Check that it is connected, then try again.',
+  other: 'The microphone could not be opened. Try again.',
+};
+
+const VOICE: Record<Mic | 'speaking' | 'unknown', { icon: IconName; text: string }> = {
+  speaking: { icon: 'speaking', text: 'Speaking' },
+  on: { icon: 'mic', text: 'Microphone on' },
+  muted: { icon: 'micOff', text: 'Muted' },
+  off: { icon: 'listening', text: 'Listening' },
+  unknown: { icon: 'dashed', text: 'Connecting' },
+};
+
+function PersonRow({ name, mic, speaking, you }: { name: string; mic: Mic | null; speaking: boolean; you?: boolean }) {
+  const state = speaking && mic === 'on' ? 'speaking' : (mic ?? 'unknown');
+  return (
+    <li>
+      <span className="voice" data-speaking={state === 'speaking'}>
+        <Icon name={VOICE[state].icon} />
+      </span>
+      <span className="person">
+        <span className="name" dir="auto">
+          {name}
+        </span>
+        <span className="voice-text">{VOICE[state].text}</span>
+      </span>
+      {you && <span className="badge">You</span>}
+    </li>
+  );
+}
 
 interface Ending {
   title: string;
@@ -48,8 +86,9 @@ const LIVE: Record<'joining' | 'waiting' | 'connected' | 'blocked', { icon: Icon
   blocked: { icon: 'alert', text: 'Nobody is connected yet.' },
 };
 
-export default function RoomScreen({ session, onLeave, onJoinAgain, onCreate }: Props) {
+export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCreate }: Props) {
   const room = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const audio = useSyncExternalStore(call.subscribe, call.getSnapshot);
   const ending = endingOf(room);
   const title = ending?.title ?? 'Your room';
   const heading = useRef<HTMLHeadingElement>(null);
@@ -103,6 +142,21 @@ export default function RoomScreen({ session, onLeave, onJoinAgain, onCreate }: 
             </p>
           )}
 
+          {audio.problem && (
+            <p className="notice" role="alert">
+              <Icon name="alert" />
+              <span>{MIC_PROBLEM[audio.problem]} You can still listen.</span>
+            </p>
+          )}
+
+          {audio.soundBlocked && (
+            <div className="actions">
+              <button type="button" className="btn btn-primary" onClick={call.hear}>
+                Tap to hear the call
+              </button>
+            </div>
+          )}
+
           <div className="card">
             <div className="card-head">
               <h2 className="label">People</h2>
@@ -111,25 +165,32 @@ export default function RoomScreen({ session, onLeave, onJoinAgain, onCreate }: 
               </span>
             </div>
             <ul className="people" aria-label="People in the room">
-              <li>
-                <span className="name" dir="auto">
-                  {room.selfName}
-                </span>
-                <span className="badge">You</span>
-              </li>
+              <PersonRow name={room.selfName} mic={audio.mic} speaking={audio.selfSpeaking} you />
               {room.others.map((person) => (
-                <li key={person.id}>
-                  <span className="name" dir="auto">
-                    {person.name ?? 'Someone without a name'}
-                  </span>
-                </li>
+                <PersonRow
+                  key={person.id}
+                  name={person.name ?? 'Someone without a name'}
+                  mic={person.mic}
+                  speaking={audio.speaking.includes(person.id)}
+                />
               ))}
             </ul>
           </div>
 
           {room.openInAnotherTab && <p className="note">You also have this room open in another tab.</p>}
 
-          <CopyLink>
+          <CopyLink quiet={audio.soundBlocked}>
+            {/* One button for every state, so it keeps the focus when its label changes. */}
+            <button
+              type="button"
+              className="btn btn-ghost btn-mic"
+              aria-disabled={audio.asking}
+              onClick={audio.mic === 'off' ? call.turnOnMic : call.toggleMute}
+            >
+              {audio.asking
+                ? 'Allow the microphone'
+                : { on: 'Mute', muted: 'Unmute', off: 'Turn on microphone' }[audio.mic]}
+            </button>
             <button type="button" className="btn btn-ghost" onClick={onLeave}>
               Leave
             </button>

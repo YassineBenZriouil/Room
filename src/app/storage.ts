@@ -1,7 +1,9 @@
+import type { Mic } from '../net/types';
 import { cleanName } from '../room/name';
 
 const NAME_KEY = 'room.name';
 const INSIDE_KEY = 'room.inside';
+const MIC_KEY = 'room.mic';
 
 // Storage can be switched off in a browser. The app then works, but forgets.
 function attempt<T>(action: () => T, fallback: T): T {
@@ -22,3 +24,10 @@ export const saveInside = (code: string | null): void =>
     if (code === null) sessionStorage.removeItem(INSIDE_KEY);
     else sessionStorage.setItem(INSIDE_KEY, code);
   }, undefined);
+
+/** The microphone choice in this tab, so that a refresh keeps it. A muted person stays muted. */
+export const loadMic = (): Mic => {
+  const saved = attempt(() => sessionStorage.getItem(MIC_KEY), null);
+  return saved === 'on' || saved === 'muted' ? saved : 'off';
+};
+export const saveMic = (mic: Mic): void => attempt(() => sessionStorage.setItem(MIC_KEY, mic), undefined);

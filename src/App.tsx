@@ -31,6 +31,7 @@ export default function App({ controller }: { controller: Controller }) {
         {view.screen === 'room' && (
           <RoomScreen
             session={view.session}
+            call={view.call}
             onLeave={controller.leave}
             onJoinAgain={controller.joinAgain}
             onCreate={controller.createRoom}

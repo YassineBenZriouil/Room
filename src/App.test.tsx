@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { createController, type Controller } from './app/controller';
+import { fakeStream, installMicrophone } from './audio/fakeMedia';
 import { createFakeSession, type FakeSession } from './net/fakeSession';
 import { readHash } from './room/code';
 
@@ -31,7 +32,8 @@ const open = (hash = '') => {
 const joinAs = async (name: string) => {
   const user = userEvent.setup();
   open(`#${CODE}`);
-  await user.type(screen.getByLabelText('Your name'), `${name}{Enter}`);
+  await user.type(screen.getByLabelText('Your name'), name);
+  await user.click(button('Join without microphone'));
   return user;
 };
 const button = (name: string) => screen.getByRole('button', { name });
@@ -41,6 +43,7 @@ beforeEach(() => {
   reloadPage.mockClear();
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   controller?.dispose();
   controller = null;
 });
@@ -65,13 +68,13 @@ describe('screens', () => {
     const user = userEvent.setup();
     open(`#${CODE}`);
     const field = screen.getByLabelText('Your name');
-    await user.click(button('Join'));
+    await user.click(button('Join without microphone'));
     expect(screen.getByRole('alert').textContent).toBe('Enter your name.');
     expect(field.getAttribute('aria-invalid')).toBe('true');
     expect(document.activeElement).toBe(field);
     await user.type(field, '  Ana ');
     expect(screen.queryByRole('alert')).toBeNull();
-    await user.click(button('Join'));
+    await user.click(button('Join without microphone'));
     expect(session().options).toEqual({ code: CODE, name: 'Ana' });
     expect(localStorage.getItem('room.name')).toBe('Ana');
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your room' }));
@@ -82,16 +85,20 @@ describe('screens', () => {
     expect(screen.getByRole('status').textContent).toBe('Connecting');
     update({ status: 'waiting' });
     expect(screen.getByRole('status').textContent).toBe('Waiting for others. Share the link.');
-    update({ status: 'connected', others: [{ id: 'a', name: '<b>Sam</b>' }, { id: 'b', name: null }] });
+    update({ status: 'connected', others: [{ id: 'a', name: '<b>Sam</b>', mic: 'muted' }, { id: 'b', name: null, mic: null }] });
     expect(screen.getByRole('status').textContent).toBe('Connected');
     const rows = within(screen.getByRole('list', { name: 'People in the room' })).getAllByRole('listitem');
-    expect(rows.map((row) => row.textContent)).toEqual(['AnaYou', '<b>Sam</b>', 'Someone without a name']);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'AnaListeningYou',
+      '<b>Sam</b>Muted',
+      'Someone without a nameConnecting',
+    ]);
     expect(screen.getByText('3 of 4')).toBeTruthy();
   });
 
   it('shows a blocked person without hiding the others, and the other-tab note', async () => {
     await joinAs('Ana');
-    update({ status: 'connected', others: [{ id: 'a', name: 'Sam' }], someoneBlocked: true, openInAnotherTab: true });
+    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', mic: 'on' }], someoneBlocked: true, openInAnotherTab: true });
     expect(screen.getByRole('alert').textContent).toContain('Could not connect directly to someone');
     expect(screen.getByText('Sam')).toBeTruthy();
     expect(screen.getByText('You also have this room open in another tab.')).toBeTruthy();
@@ -150,5 +157,47 @@ describe('screens', () => {
     await user.click(screen.getAllByRole('button', { name: 'Leave' }).at(-1)!);
     open(`#${CODE}`);
     expect(sessions).toHaveLength(2);
+  });
+
+  it('joins with the microphone on Enter, then mutes and unmutes with one button', async () => {
+    const mine = fakeStream();
+    installMicrophone(() => Promise.resolve(mine.stream));
+    const user = userEvent.setup();
+    open(`#${CODE}`);
+    await user.type(screen.getByLabelText('Your name'), 'Ana{Enter}');
+    update({ status: 'waiting' });
+    await user.click(button('Mute'));
+    expect(mine.track.enabled).toBe(false);
+    expect(screen.getByText('Muted')).toBeTruthy();
+    expect(document.activeElement).toBe(button('Unmute'));
+    expect(sessionStorage.getItem('room.mic')).toBe('muted');
+    await user.click(button('Unmute'));
+    expect(screen.getByText('Microphone on')).toBeTruthy();
+    await user.click(button('Leave'));
+    expect(mine.track.readyState).toBe('ended');
+  });
+
+  it('explains a blocked microphone, and lets the person listen and try again', async () => {
+    installMicrophone(() => Promise.reject(new DOMException('', 'NotAllowedError')));
+    const user = userEvent.setup();
+    open(`#${CODE}`);
+    await user.type(screen.getByLabelText('Your name'), 'Ana');
+    await user.click(button('Join with microphone'));
+    update({ status: 'waiting' });
+    expect(screen.getByRole('alert').textContent).toContain('The microphone is blocked.');
+    expect(screen.getByText('Listening')).toBeTruthy();
+    installMicrophone(() => Promise.resolve(fakeStream().stream));
+    await user.click(button('Turn on microphone'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(button('Mute')).toBeTruthy();
+  });
+
+  it('offers a click when the browser blocks sound', async () => {
+    const user = await joinAs('Ana');
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));
+    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', mic: 'on' }] });
+    await act(async () => session().receive([{ peerId: 'p1', personId: 'a', stream: fakeStream().stream }]));
+    await user.click(button('Tap to hear the call'));
+    expect(screen.queryByRole('button', { name: 'Tap to hear the call' })).toBeNull();
   });
 });
