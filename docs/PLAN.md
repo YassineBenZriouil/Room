@@ -13,7 +13,7 @@ Open a link and you are in an audio call with 2 to 4 people, with small games to
 | 6 | Draw and guess | Built; drawing with a finger or pen on a real device not tested yet |
 | 7 | More games | Done |
 | 8 | Mobile and PWA | Built; no real iPhone or Android phone tested yet |
-| 9 | Accessibility, privacy and performance | Not started |
+| 9 | Accessibility, privacy and performance | Built; VoiceOver and a one-hour call not tested yet |
 | 10 | Ship | Not started |
 
 Every phase ends with something the user can try. Update this table when a phase is done.
@@ -29,7 +29,9 @@ Every phase ends with something the user can try. Update this table when a phase
 | **Black, white and grey; `#ff3b30` only for errors** | Speaking, muted and connected states use an icon, shape or text. No emoji. |
 | **Long random room code in the URL hash** | Browsers never send the hash to the web host. The code is the only key to the room: whoever has the link can join. |
 | **Neutral but unique `appId`**, such as `room-` plus a fixed random suffix | No personal name. It must be unique because public relays are shared by many apps. Never change it after release, or old and new versions cannot meet. |
-| **`identity: 'local'`** (Trystero's browser default) | A refresh keeps the same `userId`, so a person keeps their place. The cost: tabs of one browser profile count as one person, and the ID is the same in every room on that device. Phase 9 reviews this. |
+| **A new identity for every room** (decided in phase 9, before: one per device) | `src/net/identity.ts` gives Trystero its own key through the `identity` loader. The ID connects no two rooms, and a refresh or a second tab is still the same person. The keys of the last 20 rooms are in `localStorage` under a hash of the room code. The cost: the keys can be read by code on this page, while Trystero's own store hides them; they are worth nothing outside their room. A volume chosen for a person counts only in that room. |
+| **The right time comes from Room's own web server** (phase 9) | Trystero breaks when clocks differ, see its facts below. `src/net/clock.ts` reads the `Date` header of one HEAD request before joining, and corrects `Date.now` for the page if it is more than 2 seconds off. No other service is asked, and without an answer nothing changes. |
+| **Security headers in `vercel.json`, checked by the build** (phase 9) | `worker/checks.ts` fails the build if the hash of the theme script is wrong or the first load is over 115 kB compressed. |
 | **Maximum 4 people** | Each person sends their audio to every other person (a mesh). |
 
 Other project rules: credit links go to https://ybz.vercel.app, the UI never links a repository, and all work is on `main`.
@@ -41,7 +43,8 @@ Other project rules: credit links go to https://ybz.vercel.app, the UI never lin
 - **Mobile browsers may drop the call** when the phone locks or the app goes to the background.
 - **Games run by a host** must hand over or end if the host leaves.
 - **Public relays can be unavailable.** Then new people cannot join, but people already connected stay connected.
-- **The 4-person limit is a courtesy, not security.** Each browser enforces it for itself.
+- **The 4-person limit is a courtesy, not security.** Each browser enforces it for itself. Someone who changes the code in their browser can also make others believe that the room is too full, so that they leave it. Nobody can be removed from a room; the answer is a new room.
+- **Drawing needs a pointer.** Everything else works with the keyboard. Someone who cannot draw can guess, and skip their turn.
 
 ## Trystero 0.27.0 facts to build on
 Checked against the shipped types and code of `trystero`, `@trystero-p2p/nostr` and `@trystero-p2p/core` 0.27.0, and the repository docs. Timings were read from the code, not measured. Check them again if the version changes.
@@ -52,6 +55,11 @@ Checked against the shipped types and code of `trystero`, `@trystero-p2p/nostr` 
 - `room.onUserJoin` and `room.onUserLeave` fire per person, `room.onPeerJoin` and `room.onPeerLeave` per tab. Each returns an unsubscribe function. Join events do not repeat for late listeners unless `{replay: true}` is passed.
 - `room.getUsers()` lists other people only. **My own second tab is not in it and does not fire `onUserJoin`.** It does fire `onPeerJoin`, with my own `userId`, and it is in `room.getPeers()`.
 - `room.makeUserState('profile', ...)` is for names. Only the owner can write it. Set it right after `joinRoom`, and it arrives before `onUserJoin` fires on the other side.
+
+**Clocks, size and rate** (measured in phase 9, Chromium, real relays)
+- State records stamped more than 10 seconds ahead of the receiver's clock are dropped: with 15 seconds of difference, the person with the slower clock never saw the other name. With 120 seconds, finding each other took 62 seconds in both directions, because relays are asked only for the last minute. With `clock.ts`, differences of 15, 120 and 180 seconds connect as usual, with names and games.
+- An action accepts 256 MB in one message by default. `maxReceiveBytes` limits everything, also Trystero's own messages, so it must not go below the 256 KB that those may need. `action.onReceive` refuses a message before it is read; nobody is disconnected for it.
+- Several tabs of one person count once for `maxUsers`, so `src/net` closes a fifth tab itself.
 
 **Room full**
 - `maxUsers: 4` counts people, including me. Full rooms report `code: 'room-full'` through `room.onError`.
@@ -284,16 +292,17 @@ Connection states, always shown as text:
 
 **What gets built**
 - Accessibility: full keyboard and VoiceOver pass, join and leave announcements that do not interrupt, reduced motion, contrast, and the YBZ adoption checklist.
-- Privacy: a short page in plain words about what relays, STUN servers and other people can see, and what stays on the device. Decide whether to keep the permanent `userId` or make it new per room. "Forget me on this device" clears the name, settings and identity (`clearUserIdentity(appId)`).
+- Privacy: a short page in plain words about what relays, STUN servers and other people can see, and what stays on the device. Decide whether to keep the permanent `userId` or make it new per room. "Forget me on this device" clears the name, settings and identities. Trystero's own store is no longer used. The database that older builds made is deleted by its name, because `clearUserIdentity` would leave an empty one.
 - Safety: limits on message size and rate, and checks on everything received from other people.
 - Performance: smaller first load, no memory growth in long calls, sensible processor use with four people. Final security headers, tested on the production build.
 
 **Tests:** automated accessibility checks; broken and oversized messages; "Forget me" leaves nothing behind; a first-load size limit in the build.
 
 **Done when**
-- [ ] A call and a game can be completed with only a keyboard, and with VoiceOver.
-- [ ] The only outside connections are the relays, STUN and other people in the room.
-- [ ] A one-hour call with four people stays stable.
+- [x] A call and a game can be completed with only a keyboard.
+- [ ] The same with VoiceOver. Only the accessibility tree and axe were checked.
+- [x] The only outside connections are the relays, STUN and other people in the room. Page requests and relays were seen in the browser; STUN servers were read from the connection settings, not from network traffic.
+- [ ] A one-hour call with four people stays stable. Five minutes did: memory, page elements and listeners stayed level, with about 0.6% of one processor core for each page's main thread.
 
 **Try it:** use the app without a mouse, then read the privacy page and say if anything is unclear.
 
@@ -302,7 +311,7 @@ Connection states, always shown as text:
 
 **What gets built**
 - README with dark and light screenshots, a short demo, the honest limits and the website link. Link preview image and page details.
-- `vercel.json`. **Do not copy the headers from Keeply-Landing:** they block the microphone and every relay. Room needs `microphone=(self)`, `screen-wake-lock=(self)`, `web-share=(self)` and `connect-src 'self' wss:`. For phase 8 it also needs `worker-src 'self'` and `manifest-src 'self'`, and `/sw.js` must not be cached (`Cache-Control: public, max-age=0, must-revalidate`, as Vercel does by default). `connect-src 'self'` also covers what the service worker fetches. A missing file must answer 404, so no rewrite of everything to the page. Check the pinned Trystero version and its relays one last time.
+- `vercel.json` is ready (phase 9) and was tested on a local server that sends the same headers. Check them on the live site, also that a missing file in `/assets/` answers 404 without the long cache time: a browser that keeps such a 404 cannot recover with "Try again". If a changed theme script fails the build, copy the hash from the message. Check the pinned Trystero version and its relays one last time.
 
 Publishing steps, **each needing the user's approval:**
 

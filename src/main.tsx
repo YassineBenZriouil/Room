@@ -7,7 +7,7 @@ import App from './App';
 import { createController } from './app/controller';
 import { followKeyboard } from './app/screen';
 import { keepAppFiles } from './app/worker';
-import { connect } from './net';
+import { connect, warmUp } from './net';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing from index.html');
@@ -30,3 +30,5 @@ createRoot(root).render(
 
 followKeyboard();
 keepAppFiles();
+if (document.readyState === 'complete') warmUp();
+else window.addEventListener('load', warmUp, { once: true });

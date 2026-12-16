@@ -32,6 +32,9 @@ function applyToDocument(resolved: Resolved): void {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[resolved]);
 }
 
+/** For when the saved choice was changed from outside this module. */
+export const applySavedTheme = (): void => applyToDocument(resolve(readPref()));
+
 export interface ThemeState {
   pref: ThemePref;
   choose: (pref: ThemePref) => void;

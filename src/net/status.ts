@@ -7,7 +7,7 @@ export interface RoomFacts {
   /** How the stay ended, if it did. */
   ended: 'left' | 'full' | null;
   /** The room could not be set up at all. */
-  broken: 'insecure' | 'setup' | null;
+  broken: 'insecure' | 'setup' | 'files' | null;
   /** People I have a working connection to. */
   otherCount: number;
   /** People whose connection dropped a moment ago. */
@@ -40,6 +40,10 @@ export function deriveStatus(facts: RoomFacts): DerivedStatus {
   if (facts.msWithoutRelay >= RELAY_TIMEOUT_MS) return unavailable('timeout');
   return plain('joining');
 }
+
+/** This stay has ended and does not heal by itself, so the microphone and the screen are let go. */
+export const isOver = ({ status, reason }: DerivedStatus): boolean =>
+  status === 'left' || status === 'full' || reason === 'setup' || reason === 'insecure' || reason === 'files';
 
 /**
  * A "room full" message counts only when nobody is connected to me. People already inside can

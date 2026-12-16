@@ -49,6 +49,69 @@ afterEach(() => {
   controller = null;
 });
 
+describe('news about people', () => {
+  const sam = { id: 'a', name: 'Sam', connection: 'connected', mic: 'on', quality: null } as const;
+  const news = () => document.querySelector('p[aria-live]')?.textContent;
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  afterEach(() => void vi.useRealTimers());
+
+  it('says who came and went, once it has lasted, and not when someone reconnects', async () => {
+    await joinAs('Ana');
+    vi.useFakeTimers();
+    update({ status: 'connected', others: [sam, { ...sam, id: 'b', name: 'Lea' }, { ...sam, id: 'c', name: null }] });
+    expect(news()).toBe('');
+    await wait(2_000);
+    expect(news()).toBe('Sam and Lea joined.');
+    await wait(8_000);
+    expect(news()).toBe('');
+    update({ others: [{ ...sam, connection: 'reconnecting' }, { ...sam, id: 'b', name: 'Lea' }] });
+    await wait(3_000);
+    expect(news()).toBe('');
+    // A refresh: gone and back.
+    update({ others: [sam] });
+    await wait(1_000);
+    update({ others: [sam, { ...sam, id: 'b', name: 'Lea' }] });
+    await wait(3_000);
+    expect(news()).toBe('');
+    update({ others: [sam] });
+    await wait(2_000);
+    expect(news()).toBe('Lea left.');
+  });
+});
+
+describe('the privacy page', () => {
+  it('opens next to a room, not in place of it', async () => {
+    await joinAs('Ana');
+    expect(screen.getByRole('link', { name: 'Privacy' })).toMatchObject({ target: '_blank', hash: '#privacy' });
+  });
+
+  it('forgets everything on this device', async () => {
+    for (const key of ['room.name', 'room.sound', 'room.identities', 'theme']) localStorage.setItem(key, 'light');
+    for (const key of ['room.inside', 'room.mic', 'room.table.claim', 'room.table.secrets']) sessionStorage.setItem(key, 'x');
+    localStorage.setItem('other-app', 'stays');
+    const user = userEvent.setup();
+    open('#privacy');
+    const system = matchMedia('(prefers-color-scheme: light)').matches;
+    document.documentElement.classList.toggle('light', !system);
+    await user.click(button('Forget me on this device'));
+    expect(Object.keys(localStorage)).toEqual(['other-app']);
+    expect(Object.keys(sessionStorage)).toEqual([]);
+    expect(screen.getByRole('status').textContent).toBe('Done. This device has forgotten you.');
+    expect(document.documentElement.classList.contains('light')).toBe(system);
+    expect(screen.getByRole('radio', { name: 'Auto' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('makes a tab with a room leave it when another tab forgets', async () => {
+    await joinAs('Ana');
+    sessionStorage.setItem('room.table.claim', '1');
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: 'room.forget', newValue: '1' })));
+    expect(session().leaveCalls()).toBe(1);
+    expect(Object.keys(sessionStorage)).toEqual([]);
+    expect(location.hash).toBe('');
+    expect(reloadPage).toHaveBeenCalledOnce();
+  });
+});
+
 describe('the game table', () => {
   it('opens with the room, shares the screen with the call, and closes when I leave', async () => {
     const network = new SimulatedNetwork();
@@ -119,7 +182,8 @@ describe('screens', () => {
   it('shows a blocked person without hiding the others, and the other-tab note', async () => {
     await joinAs('Ana');
     update({ status: 'connected', others: [{ id: 'a', name: 'Sam', connection: 'connected', mic: 'on', quality: null }], someoneBlocked: true, openInAnotherTab: true });
-    expect(screen.getByRole('alert').textContent).toContain('Could not connect directly to someone');
+    // Polite, because it must not interrupt the person who is talking.
+    expect(screen.getByText(/^Could not connect directly to someone/).closest('[aria-live]')?.getAttribute('aria-live')).toBe('polite');
     expect(screen.getByText('Sam')).toBeTruthy();
     expect(screen.getByText('You also have this room open in another tab.')).toBeTruthy();
   });
@@ -203,9 +267,9 @@ describe('screens', () => {
   it('says who cannot hear whom', async () => {
     await joinAs('Ana');
     update({ status: 'connected', gaps: [{ you: false, names: ['Sam', 'Lea'] }] });
-    expect(screen.getByRole('alert').textContent).toContain('Sam and Lea cannot hear each other.');
+    expect(screen.getByText(/^Sam and Lea cannot hear each other\./)).toBeTruthy();
     update({ gaps: [{ you: true, names: ['Sam'] }] });
-    expect(screen.getByRole('alert').textContent).toContain('You and Sam cannot hear each other.');
+    expect(screen.getByText(/^You and Sam cannot hear each other\./)).toBeTruthy();
   });
 
   it('goes straight back in after a refresh, but not after Leave', async () => {

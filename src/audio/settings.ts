@@ -41,7 +41,9 @@ export function readSound(value: unknown): SoundSettings {
       autoGainControl: processing.autoGainControl !== false,
     },
     volumes: Object.fromEntries(
-      Object.entries(volumes).filter((entry): entry is [string, number] => isVolume(entry[1])),
+      Object.entries(volumes)
+        .filter((entry): entry is [string, number] => isVolume(entry[1]))
+        .slice(-MAX_VOLUMES),
     ),
   };
 }

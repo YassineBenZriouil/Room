@@ -33,6 +33,8 @@ VITE_TURN_CONFIG='[{"urls":"turn:turn.example.com:3478","username":"...","creden
 
 This is enough for a private test, with a password that you remove afterwards. For real use, Room also needs the function above and a few lines that ask it for a password before joining. That is not built.
 
+The privacy page (`src/components/PrivacyScreen.tsx`) says that nothing but relays and STUN helps browsers to connect. Add the TURN server there when it is switched on.
+
 ## To decide
 1. Wait for real tests, or add TURN now?
 2. If now: Cloudflare is the cheapest and the least work. An own server is the choice if no other company should be involved.

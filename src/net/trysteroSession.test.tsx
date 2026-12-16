@@ -10,7 +10,9 @@ import { steadyConnection } from './steady';
 import { APP_ID, connectWithTrystero } from './trysteroSession';
 
 const net = vi.hoisted(() => ({ joinRoom: vi.fn(), getRelaySockets: vi.fn(), setRelayConnectivity: vi.fn() }));
+const clock = vi.hoisted(() => ({ correctClock: vi.fn(() => Promise.resolve()) }));
 vi.mock('trystero', () => net);
+vi.mock('./clock', () => clock);
 vi.mock('./steady', async (load) => ({ ...(await load<typeof import('./steady')>()), isQuiet: (c: unknown) => c === 'quiet' }));
 
 const CODE = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -28,6 +30,8 @@ function makeRoom(code: string) {
   };
   const peers: Record<string, string> = {};
   const quiet = new Set<string>();
+  type Gate = (context: { peerId: string; byteLength: number }) => boolean;
+  const gates: Record<string, Gate> = {};
   const actions: Record<string, { send: ReturnType<typeof vi.fn>; hear: (value: unknown, context: { peerId: string; userId?: string }) => void }> = {};
   const names: Record<string, unknown> = {};
   const shared = {
@@ -42,6 +46,7 @@ function makeRoom(code: string) {
     peers,
     quiet,
     actions,
+    gates,
     names,
     shared,
     hearMic: (() => false) as (value: unknown, context: { peerId: string }) => unknown,
@@ -79,10 +84,15 @@ function makeRoom(code: string) {
       replaceTrack: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
       ping: vi.fn<(id: string) => Promise<number>>(() => Promise.resolve(30)),
       makeAction: (name: string, config?: { kind: string }) => {
+        const onReceive = (gate: Gate) => {
+          gates[name] = gate;
+          return () => {};
+        };
         if (config?.kind !== 'request') {
           const action = { send: vi.fn(() => Promise.resolve()), hear: () => {} } as (typeof actions)[string];
           actions[name] = action;
           return {
+            onReceive,
             send: action.send,
             onMessage: (handler: typeof action.hear) => {
               action.hear = handler;
@@ -91,6 +101,7 @@ function makeRoom(code: string) {
           };
         }
         return {
+        onReceive,
         request: room.tellMic,
         onRequest: (handler: typeof room.hearMic) => {
           room.hearMic = handler;
@@ -131,6 +142,8 @@ const room = (index = rooms.length - 1) => {
   return found;
 };
 const flush = () => act(() => vi.advanceTimersByTimeAsync(0));
+/** Messages that arrive together cost one refresh. */
+const settle = () => act(() => vi.advanceTimersByTimeAsync(50));
 const start = async (code = CODE) => {
   const session = connectWithTrystero({ code, name: 'Ana' });
   await flush();
@@ -222,10 +235,50 @@ describe('coming back from the background', () => {
   });
 });
 
+describe('limits on what others send', () => {
+  it('refuses messages that are too large or too many, for each tab on its own', async () => {
+    await start();
+    const { gates } = room();
+    const pass = (name: string, peerId: string, byteLength: number) => gates[name]?.({ peerId, byteLength });
+    expect(pass('mic', 'p1', 5_000)).toBe(false);
+    expect(pass('table', 'p1', 16_385)).toBe(false);
+    const many = (name: string, peerId: string) => Array.from({ length: 1_000 }, () => pass(name, peerId, 100)).filter(Boolean).length;
+    expect(many('group', 'p1')).toBeLessThan(40);
+    expect(many('mic', 'p2')).toBeLessThan(40);
+    expect(many('table', 'p1')).toBeLessThan(300);
+    // A whole drawing arrives in up to 65 parts.
+    expect(many('table', 'p2')).toBeGreaterThan(100);
+  });
+
+  it('closes the fifth tab of one person', async () => {
+    await start();
+    const close = vi.fn();
+    const getPeers = room().api.getPeers;
+    room().api.getPeers = () =>
+      Object.fromEntries(Object.entries(getPeers()).map(([id, peer]) => [id, { ...peer, connection: Object.assign(new EventTarget(), { close }) as never }]));
+    for (let tab = 1; tab <= 5; tab++) {
+      room().peers[`p${tab}`] = 'sam';
+      room().emit('peerJoin', { peerId: `p${tab}`, userId: 'sam' });
+      expect(close).toHaveBeenCalledTimes(tab === 5 ? 1 : 0);
+    }
+  });
+});
+
 describe('the Trystero session', () => {
+  it('corrects the clock before it joins', async () => {
+    let finish = () => {};
+    clock.correctClock.mockReturnValueOnce(new Promise((resolve) => (finish = () => resolve(undefined))));
+    const session = await start();
+    expect(net.joinRoom).not.toHaveBeenCalled();
+    finish();
+    await flush();
+    expect(net.joinRoom).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().status).toBe('waiting');
+  });
+
   it('joins with the fixed settings and shares the name at once', async () => {
     const session = await start();
-    expect(net.joinRoom).toHaveBeenCalledExactlyOnceWith({ appId: APP_ID, maxUsers: 4, identity: 'local' }, CODE);
+    expect(net.joinRoom).toHaveBeenCalledExactlyOnceWith({ appId: APP_ID, maxUsers: 4, identity: expect.any(Function) as unknown, maxReceiveBytes: 262_144 }, CODE);
     expect(room().set).toHaveBeenCalledWith({ name: 'Ana' });
     session.setName('Sam');
     expect(room().set).toHaveBeenLastCalledWith({ name: 'Sam' });
@@ -579,11 +632,14 @@ describe('audio', () => {
     Object.assign(room().peers, { p1: 'sam', p2: 'sam' });
     room().emit('userJoin');
     hear('p1', { mic: 'muted' });
+    await settle();
     expect(mic()).toBeNull();
     hear('p2', { mic: 'on' });
+    await settle();
     expect(mic()).toBe('on');
     hear('p1', { mic: 'off' });
     hear('p1', { mic: 'muted' });
+    await settle();
     expect(mic()).toBe('on');
     for (const bad of [null, {}, 'on', { mic: 'loud' }, { mic: 'muted', extra: 1 }]) {
       expect(room().hearMic(bad, { peerId: 'p2' })).toBe(false);

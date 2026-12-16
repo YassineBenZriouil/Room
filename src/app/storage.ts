@@ -6,6 +6,8 @@ const NAME_KEY = 'room.name';
 const INSIDE_KEY = 'room.inside';
 const MIC_KEY = 'room.mic';
 const SOUND_KEY = 'room.sound';
+/** Written for a moment, because a change is how other tabs hear about it. */
+export const FORGET_KEY = 'room.forget';
 
 // Storage can be switched off in a browser. The app then works, but forgets.
 function attempt<T>(action: () => T, fallback: T): T {
@@ -38,3 +40,25 @@ export const loadSound = (): SoundSettings =>
   readSound(attempt((): unknown => JSON.parse(localStorage.getItem(SOUND_KEY) ?? 'null'), null));
 export const saveSound = (sound: SoundSettings): void =>
   attempt(() => localStorage.setItem(SOUND_KEY, JSON.stringify(sound)), undefined);
+
+// Everything Room saves has this start, also what src/net and src/table save.
+const PREFIX = 'room.';
+const clear = (storage: Storage) => {
+  for (const key of Object.keys(storage)) if (key.startsWith(PREFIX)) storage.removeItem(key);
+};
+
+/** What belongs to this tab: the room it is in, the microphone choice and the game. */
+export const forgetTab = (): void => attempt(() => clear(sessionStorage), undefined);
+
+/**
+ * The name, the sound settings, the identity in every room and the theme. The copy of the app's
+ * files (worker/sw.ts) stays: it is the same for everyone and the next visit would make it again.
+ */
+export const forgetDevice = (): void =>
+  attempt(() => {
+    localStorage.setItem(FORGET_KEY, String(Date.now()));
+    clear(localStorage);
+    localStorage.removeItem('theme');
+    // Where Trystero kept one identity per device, before phase 9.
+    indexedDB.deleteDatabase('trystero_identity_v1');
+  }, undefined);

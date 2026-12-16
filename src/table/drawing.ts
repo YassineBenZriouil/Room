@@ -3,6 +3,7 @@ import { isFields, isWhole } from '../games/check';
 import { drawerSeat, type DrawState } from '../games/draw/state';
 import { applyStroke, emptyDrawing, replayMessages, type Drawing, type StrokeMessage } from '../games/draw/strokes';
 import type { Sender } from './link';
+import { keepNewest } from '../room/remember';
 import type { Store } from './store';
 
 /** Waits this long for a late message before asking for the whole drawing. */
@@ -17,6 +18,7 @@ const SAVE_MS = 500;
 const REPLAY_BATCH = 8;
 const MAX_PARTS = 500;
 const MAX_WAITING = 500;
+const MAX_ANSWERED = 50;
 
 const MESSAGE_TYPES = ['ink', 'ink-head', 'ink-ask', 'ink-all'];
 export const isDrawingMessage = (type: unknown): boolean => MESSAGE_TYPES.some((each) => each === type);
@@ -123,7 +125,9 @@ export function createDrawing(
     if (message.t === 'ink-ask') {
       const time = now();
       if (!view.amDrawer || time - (answered.get(from.tab) ?? -Infinity) < GAP_MS) return;
+      answered.delete(from.tab);
       answered.set(from.tab, time);
+      keepNewest(answered, MAX_ANSWERED);
       const all = replayMessages(drawing);
       const of = Math.ceil(all.length / REPLAY_BATCH);
       for (let part = 0; part < of; part++) {

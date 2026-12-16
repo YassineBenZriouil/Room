@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveStatus, RELAY_TIMEOUT_MS, wasTurnedAway, type RoomFacts } from './status';
+import { deriveStatus, RELAY_TIMEOUT_MS, wasTurnedAway, type RoomFacts, isOver } from './status';
 
 const base: RoomFacts = {
   ended: null,
@@ -41,4 +41,13 @@ describe('deriveStatus', () => {
     expect(wasTurnedAway(0)).toBe(true);
     expect(wasTurnedAway(3)).toBe(false);
   });
+});
+
+it('ends the call only for what does not heal by itself', () => {
+  const unavailable = (['offline', 'relays', 'timeout', 'insecure', 'setup', 'files'] as const).filter((reason) =>
+    isOver({ status: 'unavailable', reason }),
+  );
+  expect(unavailable).toEqual(['insecure', 'setup', 'files']);
+  expect(isOver({ status: 'left', reason: null })).toBe(true);
+  expect(isOver({ status: 'reconnecting', reason: 'offline' })).toBe(false);
 });

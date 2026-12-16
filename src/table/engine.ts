@@ -5,6 +5,7 @@ import { isDrawer, type DrawState } from '../games/draw/state';
 import type { Drawing, StrokeMessage } from '../games/draw/strokes';
 import { seatOf } from '../games/seats';
 import type { SecretInput } from '../games/types';
+import { keepNewest } from '../room/remember';
 import { createDrawing, isDrawingMessage } from './drawing';
 import { isSound, readShared, seatedIn, seatsOf, type Envelope, type Playing, type Receipt, type Table } from './envelope';
 import type { LinkPerson, Sender, Shared, TableLink } from './link';
@@ -95,6 +96,8 @@ const MAX_TIME_ASKS = 5;
 const MAX_BODY_CHARS = 4_000;
 const MAX_DEFENCES = 3;
 const MAX_ROUNDS = 100;
+/** People, tabs and names that are remembered. A room holds 4 people, but they can come and go. */
+const MAX_REMEMBERED = 200;
 
 /** The name of a person this tab has not met yet. */
 export const NO_NAME = 'Someone';
@@ -190,6 +193,7 @@ export function createTable(options: TableOptions): TableEngine {
   const missing = (what: string): number => {
     const since = missingSince.get(what) ?? now();
     missingSince.set(what, since);
+    keepNewest(missingSince, MAX_REMEMBERED);
     return since;
   };
 
@@ -512,7 +516,9 @@ export function createTable(options: TableOptions): TableEngine {
     const ack: Ack = { t: 'ack', box, n };
     send(ack, from.person);
     if (!isNew) return;
+    handled.delete(line);
     handled.set(line, n);
+    keepNewest(handled, MAX_REMEMBERED);
     if (!knows) return;
     if (box === 'host') answer(body, from.person, { tab: from.tab, n });
     else inputs.push({ table, input: { type: 'message', from: from.person, message: body } });
@@ -560,9 +566,12 @@ export function createTable(options: TableOptions): TableEngine {
     if (isSettling()) wake(settledAt);
     let changed = false;
     for (const { id, name, here } of people) {
-      if (here) seen.add(id);
+      if (here && !seen.has(id)) {
+        seen.add(id);
+        keepNewest(seen, MAX_REMEMBERED);
+      }
       if (name !== null && names[id] !== name) {
-        names = { ...names, [id]: name };
+        names = Object.fromEntries([...Object.entries(names).filter(([each]) => each !== id), [id, name]].slice(-MAX_REMEMBERED));
         changed = true;
       }
     }

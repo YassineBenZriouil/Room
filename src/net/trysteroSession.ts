@@ -1,8 +1,11 @@
-import { getRelaySockets, joinRoom, setRelayConnectivity } from 'trystero';
 import { isCleanName } from '../room/name';
+import { keepNewest } from '../room/remember';
 import { createPauseWatch, nextAway, type Away } from './away';
+import { correctClock } from './clock';
 import { findGaps, findSurplus, isGroupReport, type GroupReport, type Reach } from './group';
 import { createRoster, type Present } from './hold';
+import { loadIdentity } from './identity';
+import { createRateLimit, MAX_ANY_BYTES, MAX_NEWS_BYTES, MAX_PEOPLE, MAX_TABS } from './limits';
 import { micOfPerson } from './mic';
 import { createQualityTracker, readStats, worst, type Sample } from './quality';
 import { createRetry } from './retry';
@@ -18,7 +21,6 @@ import type { Connect, Gap, Mic, Person, Quality, RemoteStream, RoomSnapshot } f
  * 5 of Trystero's 30 default relays are used; this suffix picks five that were tested and worked.
  */
 export const APP_ID = 'room-3b8edaa738cf';
-export const MAX_PEOPLE = 4;
 
 // Relay sockets have no "open" event we can listen to, so their state is read on a timer.
 const POLL_MS = 500;
@@ -35,17 +37,27 @@ const GOODBYE_TIMEOUT_MS = 300;
 // Lists from different people arrive at different moments, so nothing is decided on a short glimpse.
 const SURPLUS_SETTLE_MS = 3_000;
 const GAP_SETTLE_MS = 10_000;
+// Two refreshes for other people's messages are at least this far apart.
+const REFRESH_GAP_MS = 50;
+const MAX_KNOWN = 200;
 
 type Profile = { name: string };
 type Voice = { mic: Mic };
-type Room = ReturnType<typeof joinRoom>;
+type Trystero = typeof import('trystero');
+type Room = ReturnType<Trystero['joinRoom']>;
+
+// Trystero is most of the code, and the first screens do not need it.
+let trystero: Trystero | null = null;
+const loadTrystero = async (): Promise<Trystero> => (trystero ??= await import('trystero'));
+/** Starts the download early, so that joining does not wait for it. */
+export const warmUp = (): void => void loadTrystero().catch(() => {});
 
 // Trystero throws if a room is opened while it is still open, so each join waits for the
 // leave() before it.
 let previousLeave: Promise<unknown> = Promise.resolve();
 
 const hasOpenRelay = () =>
-  Object.values(getRelaySockets()).some((socket) => socket.readyState === WebSocket.OPEN);
+  Object.values(trystero?.getRelaySockets() ?? {}).some((socket) => socket.readyState === WebSocket.OPEN);
 
 const isMic = (value: unknown): value is Mic => value === 'on' || value === 'muted' || value === 'off';
 const isVoice = (value: unknown): value is Voice =>
@@ -53,8 +65,8 @@ const isVoice = (value: unknown): value is Voice =>
 
 /** Opens every relay connection again, which also announces me again. Calls are not touched. */
 const reopenRelays = () => {
-  setRelayConnectivity('offline');
-  setRelayConnectivity('auto');
+  trystero?.setRelayConnectivity('offline');
+  trystero?.setRelayConnectivity('auto');
 };
 
 /** Ends a dead connection now. Closing fires no event by itself, so Trystero also has to be told. */
@@ -97,7 +109,7 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   const toldReport = new Map<string, string>();
   const gapsSince = new Map<string, number>();
   const retry = createRetry();
-  const pauses = createPauseWatch();
+  let pauses = createPauseWatch();
   let away: Away | null = null;
   let awaySince = 0;
   let surplusSince: number | null = null;
@@ -389,7 +401,23 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
     if (changed) tellListeners();
   };
 
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  let refreshedAt = -Infinity;
+  /** For messages from other people: many at once cost one refresh. */
+  const refreshSoon = () => {
+    if (soon !== undefined || leaving) return;
+    const wait = refreshedAt + REFRESH_GAP_MS - performance.now();
+    const go = () => {
+      soon = undefined;
+      refreshedAt = performance.now();
+      refresh();
+    };
+    if (wait > 0) soon = setTimeout(go, wait);
+    else go();
+  };
+
   const stop = () => {
+    clearTimeout(soon);
     for (const cleanup of cleanups.splice(0)) cleanup();
   };
 
@@ -423,15 +451,27 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
     refresh();
   };
 
-  const start = () => {
+  const start = async () => {
     if (ended || broken) return;
+    let net: Trystero;
+    try {
+      [net] = await Promise.all([loadTrystero(), correctClock()]);
+    } catch {
+      fail('files');
+      return;
+    }
+    if (ended || broken) return;
+    // The clock may have moved, and the wait for a relay starts now.
+    pauses = createPauseWatch();
+    lastRelayAt = Date.now();
     try {
       const steady = steadyConnection();
-      const joined = joinRoom(
+      const joined = net.joinRoom(
         {
           appId: APP_ID,
           maxUsers: MAX_PEOPLE,
-          identity: 'local',
+          identity: ({ roomId }) => loadIdentity(net, roomId),
+          maxReceiveBytes: MAX_ANY_BYTES,
           ...(steady && { rtcPolyfill: steady }),
           ...(turnConfig.length > 0 && { turnConfig }),
         },
@@ -470,18 +510,26 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
           new Promise((resolve) => setTimeout(resolve, GOODBYE_TIMEOUT_MS)),
         ]);
 
+      // They are only sent when something changed.
+      const rate = createRateLimit(5, 20);
+      const fits = ({ peerId, byteLength }: { peerId: string; byteLength: number }) =>
+        byteLength <= MAX_NEWS_BYTES && rate.allow(peerId, Date.now());
+
       cleanups.push(
-        profile.onChange(refresh),
+        voice.onReceive(fits),
+        group.onReceive(fits),
+        goodbye.onReceive(fits),
+        profile.onChange(refreshSoon),
         voice.onRequest((value, { peerId }) => {
           if (!isVoice(value)) return false;
           mics.set(peerId, value.mic);
-          refresh();
+          refreshSoon();
           return true;
         }),
         group.onMessage((report: unknown, { peerId }) => {
           if (!isGroupReport(report)) return;
           reports.set(peerId, report);
-          refresh();
+          refreshSoon();
         }),
         // Trystero's own leave follows at once, but a refresh sends that one too.
         goodbye.onMessage((_, { peerId }) => {
@@ -489,13 +537,20 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
         }),
         joined.onUserJoin(refresh),
         joined.onUserLeave(refresh),
-        joined.onPeerJoin(({ peerId }) => {
+        joined.onPeerJoin(({ peerId, userId }) => {
           blocked.delete(peerId);
           known.add(peerId);
+          keepNewest(known, MAX_KNOWN);
+          if (userId !== selfId && (joined.getUsers()[userId]?.peerIds.length ?? 0) > MAX_TABS) {
+            const connection = joined.getPeers()[peerId]?.connection;
+            if (connection) giveUp(connection);
+            return;
+          }
           refresh();
         }),
         joined.onPeerLeave(({ peerId, userId }) => {
           if (goodbyes.delete(peerId) && !(userId in joined.getUsers())) roster.forget(userId);
+          rate.forget(peerId);
           reports.delete(peerId);
           toldReport.delete(peerId);
           sentTo.delete(peerId);

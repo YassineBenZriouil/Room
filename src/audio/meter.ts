@@ -50,6 +50,9 @@ export function createMeter(onChange: () => void): Meter {
     if (!entry) return;
     entry.source.disconnect();
     entries.delete(key);
+    if (entries.size > 0) return;
+    clearInterval(timer);
+    timer = undefined;
   };
 
   return {
@@ -74,7 +77,6 @@ export function createMeter(onChange: () => void): Meter {
     level: (key) => entries.get(key)?.level ?? 0,
     resume,
     stop: () => {
-      clearInterval(timer);
       for (const key of [...entries.keys()]) remove(key);
       context?.close().catch(() => {});
       context = null;

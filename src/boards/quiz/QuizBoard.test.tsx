@@ -57,13 +57,18 @@ describe('quick quiz', () => {
     expect(button(1).getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('answers with keys 1 to 4, but not while typing', async () => {
+  it('answers with keys 1 to 4, but only with the focus inside the board', async () => {
     const table = start();
     render(<Seat table={table} me={ana} />);
     await userEvent.type(screen.getByRole('textbox'), '3');
     await userEvent.keyboard('{Control>}3{/Control}5');
     expect(table.memories.get(ana)).toBeNull();
     await userEvent.click(document.body);
+    await userEvent.keyboard('3');
+    expect(table.memories.get(ana)).toBeNull();
+    button(0).focus();
+    await userEvent.keyboard('{Control>}3{/Control}5');
+    expect(table.memories.get(ana)).toBeNull();
     await userEvent.keyboard('3');
     expect(table.memories.get(ana)).toEqual({ turn: 0, choice: 2 });
   });

@@ -1,5 +1,6 @@
 // The audio side of one stay in a room: my microphone, what I hear, and who is speaking. Like the
 // session, it lives outside React and is finished after stop().
+import { isOver } from '../net/status';
 import type { Mic, RoomSession } from '../net/types';
 import {
   canSetVolume,
@@ -438,9 +439,8 @@ export const startCall: StartCall = (
   };
 
   const followSession = () => {
-    const { status, reason } = session.getSnapshot();
     // These never recover, so the recording light must go off. A lost relay may come back.
-    if (status === 'left' || status === 'full' || reason === 'setup' || reason === 'insecure') {
+    if (isOver(session.getSnapshot())) {
       stop();
       return;
     }

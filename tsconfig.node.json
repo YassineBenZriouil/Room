@@ -18,5 +18,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["vite.config.ts", "eslint.config.ts", "worker/plugin.ts"]
+  "include": ["vite.config.ts", "eslint.config.ts", "worker/plugin.ts", "worker/checks.ts", "worker/checks.test.ts"]
 }

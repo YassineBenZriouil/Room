@@ -1,5 +1,6 @@
 // Keeps the screen of a phone on during a call, where the browser can. A phone that locks itself
 // usually stops the call.
+import { isOver } from '../net/status';
 import type { RoomSession } from '../net/types';
 
 /** Asks until it is told to stop: the system takes the lock back whenever the page is hidden. */
@@ -41,8 +42,7 @@ export function keepAwake(): () => void {
 export function keepAwakeDuring(session: RoomSession): () => void {
   const release = keepAwake();
   const check = () => {
-    const { status, reason } = session.getSnapshot();
-    if (status === 'left' || status === 'full' || reason === 'setup' || reason === 'insecure') stop();
+    if (isOver(session.getSnapshot())) stop();
   };
   const unsubscribe = session.subscribe(check);
   const stop = () => {

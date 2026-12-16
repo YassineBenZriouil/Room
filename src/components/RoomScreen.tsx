@@ -3,11 +3,13 @@ import type { Call, Notice } from '../audio/call';
 import type { MicProblem } from '../audio/microphone';
 import type { ProcessingKey } from '../audio/settings';
 import { MAX_PEOPLE, type Gap, type Mic, type Quality, type RoomSession, type RoomSnapshot, type RoomStatus, type UnavailableReason } from '../net';
+import { isOver } from '../net/status';
 import type { GameTable } from '../app/gameTable';
 import { usePhoneLayout } from '../app/screen';
 import CopyLink from './CopyLink';
 import GameArea from './GameArea';
 import Icon, { type IconName } from './Icon';
+import RoomNews from './RoomNews';
 import QualityBars from './QualityBars';
 import SoundPanel from './SoundPanel';
 
@@ -26,6 +28,7 @@ const UNAVAILABLE: Record<UnavailableReason, string> = {
   timeout: 'No public relay answered within 15 seconds. Check your connection. Room keeps trying by itself.',
   insecure: 'Room works only on an HTTPS address or on localhost. Open it there, then try again.',
   setup: 'This browser could not set up the room. Check that site storage is allowed, then try again.',
+  files: 'Part of Room could not be downloaded. Check your internet connection, then try again.',
 };
 
 const MIC_PROBLEM: Record<MicProblem, string> = {
@@ -123,7 +126,7 @@ function endingOf({ status, reason }: RoomSnapshot): Ending | null {
     };
   }
   // The other reasons heal by themselves, so the room stays on the screen.
-  if (status === 'unavailable' && (reason === 'setup' || reason === 'insecure')) {
+  if (reason && isOver({ status, reason })) {
     return { title: 'Could not connect', text: UNAVAILABLE[reason], action: 'Try again' };
   }
   return null;
@@ -288,26 +291,6 @@ export default function RoomScreen({ session, call, table, onLeave, onJoinAgain,
               </>
             )}
 
-            {room.gaps.length > 0 && (
-              <p className="notice" role="alert">
-                <Icon name="alert" />
-                <span>
-                  {room.gaps.map(gapText).join(' ')} A network may be blocking the direct connection. Room keeps
-                  trying, and another network can help.
-                </span>
-              </p>
-            )}
-
-            {room.someoneBlocked && (
-              <p className="notice" role="alert">
-                <Icon name="alert" />
-                <span>
-                  Could not connect directly to someone. One of your networks may block direct connections. Trying another
-                  network can help.
-                </span>
-              </p>
-            )}
-
             {audio.problem && (
               <p className="notice" role="alert">
                 <Icon name="alert" />
@@ -315,7 +298,28 @@ export default function RoomScreen({ session, call, table, onLeave, onJoinAgain,
               </p>
             )}
 
+            <RoomNews others={room.others} />
+
+            {/* Polite: none of this may interrupt someone who is talking. */}
             <div className="live" aria-live="polite">
+              {room.gaps.length > 0 && (
+                <p className="notice">
+                  <Icon name="alert" />
+                  <span>
+                    {room.gaps.map(gapText).join(' ')} A network may be blocking the direct connection. Room keeps
+                    trying, and another network can help.
+                  </span>
+                </p>
+              )}
+              {room.someoneBlocked && (
+                <p className="notice">
+                  <Icon name="alert" />
+                  <span>
+                    Could not connect directly to someone. One of your networks may block direct connections. Trying another
+                    network can help.
+                  </span>
+                </p>
+              )}
               {audio.held && (
                 <div className="notice notice-quiet">
                   <Icon name="micOff" />

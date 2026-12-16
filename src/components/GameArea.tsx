@@ -60,7 +60,8 @@ export default function GameArea({ engine, present }: Props) {
       ref={area}
       className="table"
       data-stage={stage}
-      aria-labelledby="table-title"
+      // Not the name of the game: the board inside it already has that.
+      aria-label="Game table"
       onFocus={() => {
         hadFocus.current = true;
       }}

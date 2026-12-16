@@ -11,7 +11,7 @@ export type RoomStatus =
   | 'unavailable'
   | 'left';
 
-export type UnavailableReason = 'offline' | 'relays' | 'timeout' | 'insecure' | 'setup';
+export type UnavailableReason = 'offline' | 'relays' | 'timeout' | 'insecure' | 'setup' | 'files';
 
 /** 'off' means listening only: no microphone is open. */
 export type Mic = 'on' | 'muted' | 'off';

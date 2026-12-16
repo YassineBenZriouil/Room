@@ -4,12 +4,13 @@ import { startCall, type Call, type StartCall } from '../audio/call';
 import type { Connect, Mic, RoomSession } from '../net/types';
 import { createRoomCode, readHash } from '../room/code';
 import { openGameTable, type GameTable } from './gameTable';
-import { loadInside, loadMic, loadName, loadSound, saveInside, saveMic, saveName, saveSound } from './storage';
+import { FORGET_KEY, forgetDevice, forgetTab, loadInside, loadMic, loadName, loadSound, saveInside, saveMic, saveName, saveSound } from './storage';
 import { keepAwakeDuring } from './wakeLock';
 
 export type View =
   | { screen: 'start' }
   | { screen: 'damaged' }
+  | { screen: 'privacy' }
   | { screen: 'name'; code: string }
   | { screen: 'room'; code: string; session: RoomSession; call: Call; table: GameTable };
 
@@ -21,6 +22,8 @@ export interface Controller {
   join: (name: string, withMic: boolean) => void;
   joinAgain: () => void;
   leave: () => void;
+  /** Removes everything this browser keeps about the person. Rooms in other tabs are left too. */
+  forget: () => void;
   dispose: () => void;
 }
 
@@ -81,9 +84,23 @@ export function createController(
       return;
     }
     saveInside(null);
-    show({ screen: route.kind === 'damaged' ? 'damaged' : 'start' });
+    show({ screen: route.kind === 'none' ? 'start' : route.kind });
   };
 
+  const clearTab = () => {
+    // First, because closing a game still saves the drawing.
+    closeSession();
+    forgetTab();
+  };
+  // Another tab forgot this device. What this one still knows would be written again later.
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== FORGET_KEY || event.newValue === null) return;
+    clearTab();
+    history.replaceState(null, '', location.pathname);
+    reloadPage();
+  };
+
+  window.addEventListener('storage', onStorage);
   window.addEventListener('hashchange', followHash);
   followHash();
 
@@ -104,16 +121,22 @@ export function createController(
     },
     joinAgain: () => {
       if (view.screen !== 'room') return;
-      const { status, selfName } = view.session.getSnapshot();
-      // No relay was reached, so a reload would only risk losing the page as well.
-      if (status === 'unavailable') joinedHere.delete(view.code);
+      const { status, reason, selfName } = view.session.getSnapshot();
+      // No relay was reached, so a reload would only risk losing the page as well. A file that
+      // failed to load is different: browsers try it again only on a new page.
+      if (status === 'unavailable' && reason !== 'files') joinedHere.delete(view.code);
       enter(view.code, selfName, view.call.getChoice(), true);
     },
     leave: () => {
       saveInside(null);
       closeSession();
     },
+    forget: () => {
+      clearTab();
+      forgetDevice();
+    },
     dispose: () => {
+      window.removeEventListener('storage', onStorage);
       window.removeEventListener('hashchange', followHash);
       closeSession();
     },

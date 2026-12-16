@@ -202,17 +202,19 @@ export default function DrawBoard({ state, me, nameOf, result, endsAt, memory, a
           {hasWord && (
             <div className="draw-feed">
               <h3 className="label">Guesses</h3>
-              <ul role="log" aria-label="Guesses, newest first">
-                {guesses.slice(0, SHOWN_GUESSES).map(({ number, seat: by, verdict, text }) => (
-                  <li key={number} data-verdict={verdict}>
-                    <PlayIcon name={verdict} />
-                    <span className="draw-guess-text">
-                      <span className="draw-by">{name(by)}</span> {text !== null && <bdi>{text}</bdi>}
-                    </span>
-                    <span className="draw-verdict">{VERDICT[verdict]}</span>
-                  </li>
-                ))}
-              </ul>
+              <div role="log" aria-label="Guesses, newest first">
+                <ul>
+                  {guesses.slice(0, SHOWN_GUESSES).map(({ number, seat: by, verdict, text }) => (
+                    <li key={number} data-verdict={verdict}>
+                      <PlayIcon name={verdict} />
+                      <span className="draw-guess-text">
+                        <span className="draw-by">{name(by)}</span> {text !== null && <bdi>{text}</bdi>}
+                      </span>
+                      <span className="draw-verdict">{VERDICT[verdict]}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
               {guesses.length === 0 && <p className="note">{phase === 'draw' ? 'No guesses yet.' : 'Nobody guessed.'}</p>}
             </div>
           )}

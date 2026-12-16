@@ -1,4 +1,5 @@
 import type { joinRoom, JsonValue } from 'trystero';
+import { createRateLimit, MAX_GAME_BYTES } from './limits';
 import { acceptsShared, type LinkPerson, type Sender, type Shared, type TableLink } from '../table';
 
 type Room = ReturnType<typeof joinRoom>;
@@ -27,6 +28,9 @@ export function openTableChannel(room: Room): TableChannel {
     validate: (next, { prev, userId, peerId }) => acceptsShared(next, prev, { person: userId, tab: peerId }),
   });
   const action = room.makeAction<JsonValue>('table');
+  // A fast pen sends about 30 messages a second, and a whole drawing is up to 65 at once. Whatever
+  // is dropped here, the table asks for or sends again.
+  const rate = createRateLimit(60, 200);
 
   const tell = () => {
     for (const listener of [...listeners]) listener();
@@ -38,7 +42,11 @@ export function openTableChannel(room: Room): TableChannel {
     people = next;
     tell();
   };
-  cleanups.push(state.onChange(tell));
+  cleanups.push(
+    state.onChange(tell),
+    action.onReceive(({ peerId, byteLength }) => byteLength <= MAX_GAME_BYTES && rate.allow(peerId, Date.now())),
+    room.onPeerLeave(({ peerId }) => rate.forget(peerId)),
+  );
 
   return {
     peopleChanged,

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { currentQuestion, quiz } from '../../games/quiz/rules';
 import { readQuizMemory, type QuizAction } from '../../games/quiz/secrets';
 import type { QuizState } from '../../games/quiz/state';
@@ -8,26 +8,6 @@ import { FinalScores, FinalTitle, Name, PlayIcon, Progress, Scores, useKeptFocus
 import './quiz.css';
 
 const ARROWS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'));
-
-/** Keys 1 to 4 answer from anywhere on the page, except while typing or in a dialog. */
-function useNumberKeys(choose: ((choice: number) => void) | null, count: number) {
-  useEffect(() => {
-    if (!choose) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (isTyping(event.target) || (event.target instanceof Element && event.target.closest('dialog, [role=dialog]'))) return;
-      const choice = /^[1-9]$/.test(event.key) ? Number(event.key) - 1 : -1;
-      if (choice < 0 || choice >= count) return;
-      event.preventDefault();
-      choose(choice);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [choose, count]);
-}
 
 export default function QuizBoard({ state, me, nameOf, result, endsAt, memory, act }: BoardProps<QuizState, unknown>) {
   const id = useId();
@@ -47,13 +27,23 @@ export default function QuizBoard({ state, me, nameOf, result, endsAt, memory, a
     const action: QuizAction = { type: 'answer', choice };
     act(action);
   };
-  useNumberKeys(canAnswer ? choose : null, options.length);
 
-  const onArrow = (event: ReactKeyboardEvent) => {
+  /**
+   * Arrows move between the answers, and 1 to 4 choose one. Only with the focus inside this board:
+   * single keys that work on the whole page get in the way of speech control (WCAG 2.1.4).
+   */
+  const onKey = (event: KeyboardEvent) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const choice = /^[1-9]$/.test(event.key) ? Number(event.key) - 1 : -1;
+    if (canAnswer && !event.repeat && choice >= 0 && choice < options.length) {
+      event.preventDefault();
+      choose(choice);
+      return;
+    }
     const step = ARROWS[event.key];
     const buttons = [...(list.current?.querySelectorAll('button') ?? [])];
     const at = buttons.findIndex((button) => button === document.activeElement);
-    if (step === undefined || at < 0 || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (step === undefined || at < 0) return;
     event.preventDefault();
     buttons[(at + step + buttons.length) % buttons.length]?.focus();
   };
@@ -88,7 +78,7 @@ export default function QuizBoard({ state, me, nameOf, result, endsAt, memory, a
   });
 
   return (
-    <section className="play quiz" aria-label="Quick quiz" {...kept}>
+    <section className="play quiz" aria-label="Quick quiz" onKeyDown={onKey} {...kept}>
       {!final && (
         <Progress endsAt={phase === 'reveal' ? null : endsAt} total={quiz.timer(state)?.ms ?? null} urgent={canAnswer}>
           Question {turn + 1} of {state.questions.length}
@@ -110,7 +100,7 @@ export default function QuizBoard({ state, me, nameOf, result, endsAt, memory, a
         <FinalScores result={final} me={me} nameOf={nameOf} seats={state} />
       ) : (
         <>
-          <ol ref={list} className="quiz-options" aria-labelledby={`${id}-question`} onKeyDown={onArrow}>
+          <ol ref={list} className="quiz-options" aria-labelledby={`${id}-question`}>
             {options.map((option, place) => {
               const isRight = right === place;
               const pickers = state.players.map((_, each) => each).filter((each) => state.answers[each] === place);

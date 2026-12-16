@@ -11,10 +11,11 @@ export function createRoomCode(): string {
     .replaceAll('=', '');
 }
 
-export type HashRoute = { kind: 'none' } | { kind: 'damaged' } | { kind: 'room'; code: string };
+export type HashRoute = { kind: 'none' } | { kind: 'damaged' } | { kind: 'privacy' } | { kind: 'room'; code: string };
 
 export function readHash(hash: string): HashRoute {
   const code = hash.replace(/^#/, '');
   if (code === '') return { kind: 'none' };
+  if (code === 'privacy') return { kind: 'privacy' };
   return CODE.test(code) ? { kind: 'room', code } : { kind: 'damaged' };
 }

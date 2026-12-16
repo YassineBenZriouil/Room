@@ -7,6 +7,8 @@
  */
 export const HOLD_MS = 45_000;
 
+const MAX_REMEMBERED = 50;
+
 export interface Present {
   id: string;
   /** Null while the name is not known. */
@@ -31,8 +33,8 @@ export interface Roster {
 
 /** @param places How many other people fit in the room. A newcomer may take a held place. */
 export function createRoster(places: number): Roster {
-  // In the order they were first seen. Never shortened, so that someone who comes back late still
-  // gets the same place in the list.
+  // In the order they were first seen. Someone who comes back late still gets the same place in the
+  // list, unless very many others came in between.
   const order: string[] = [];
   const held = new Map<string, Held>();
 
@@ -53,6 +55,11 @@ export function createRoster(places: number): Roster {
         if (now - person.since >= HOLD_MS || waiting.length - i > free) held.delete(person.id);
         else held.set(person.id, person);
       });
+      while (order.length > MAX_REMEMBERED) {
+        const oldest = order.findIndex((id) => !held.has(id));
+        if (oldest < 0) break;
+        order.splice(oldest, 1);
+      }
       return order.flatMap((id) => held.get(id) ?? []);
     },
     forget: (id) => held.delete(id),
