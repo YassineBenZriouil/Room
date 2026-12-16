@@ -1,0 +1,248 @@
+/* Connect 4. Sizes come from the width the board is given, never from the window. */
+
+.c4 {
+  --c4-player: 56px;
+  --c4-mark: 28px;
+  --c4-pointer-stroke: var(--ybz-border-width-focus);
+  --c4-ring-stroke: 5px;
+  --c4-latest-stroke: var(--ybz-border-width-focus);
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--ybz-space-4);
+  width: 100%;
+  max-width: var(--ybz-size-panel-wide);
+}
+
+.c4-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ybz-space-3);
+}
+
+.c4-status {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.c4-status strong {
+  display: block;
+  font-size: var(--ybz-type-display-size-mobile);
+  font-weight: var(--ybz-type-display-weight);
+  letter-spacing: var(--ybz-type-display-tracking);
+  line-height: var(--room-line-height-tight);
+}
+
+/* Keeps its line when there is nothing to say, so the board does not move. */
+.c4-status .c4-waiting {
+  display: flex;
+  gap: var(--ybz-space-1);
+  white-space: nowrap;
+}
+
+.c4-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.c4-detail {
+  display: block;
+  min-height: calc(var(--ybz-type-body-line-height) * 1em);
+  margin-top: var(--ybz-space-1);
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-value-size);
+}
+
+.c4-badge {
+  flex: none;
+  padding: var(--ybz-space-half) var(--ybz-space-2);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-badge-border);
+  border-radius: var(--ybz-badge-radius);
+  color: var(--ybz-badge-text);
+  font-size: var(--ybz-badge-font-size);
+  font-weight: var(--ybz-badge-font-weight);
+}
+
+.c4-players {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ybz-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.c4-players li {
+  display: flex;
+  align-items: center;
+  gap: var(--ybz-space-3);
+  min-height: var(--c4-player);
+  padding: var(--ybz-space-1) var(--ybz-space-3);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-subtle);
+  border-radius: var(--ybz-radius-control);
+  transition: border-color var(--ybz-motion-duration-hover) var(--ybz-motion-easing-standard);
+}
+
+.c4-players li[data-turn='true'] {
+  border-color: var(--ybz-color-text-primary);
+}
+
+.c4-role:empty {
+  display: none;
+}
+
+.c4-players li[data-left='true'] .c4-name {
+  color: var(--ybz-color-text-muted);
+  font-weight: var(--ybz-font-weight-regular);
+}
+
+.c4-mark {
+  flex: none;
+  width: var(--c4-mark);
+  height: var(--c4-mark);
+}
+
+.c4-person {
+  min-width: 0;
+}
+
+.c4-name {
+  display: block;
+  overflow: hidden;
+  font-size: var(--ybz-type-value-size);
+  font-weight: var(--ybz-font-weight-semibold);
+  letter-spacing: var(--ybz-tracking-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.c4-role {
+  display: block;
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-caption-size);
+  line-height: var(--ybz-type-caption-line-height);
+}
+
+/* The rack */
+
+.c4-board {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  padding: var(--ybz-space-1);
+  background: var(--ybz-color-surface-card);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-default);
+  border-radius: var(--ybz-radius-card);
+}
+
+.c4-column {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ybz-radius-control);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--ybz-motion-duration-hover) var(--ybz-motion-easing-standard);
+}
+
+.c4-column[aria-disabled='true'] {
+  cursor: default;
+}
+
+.c4-column:focus-visible {
+  border-radius: var(--ybz-radius-control);
+  outline-offset: calc(-1 * var(--ybz-focus-width));
+}
+
+.c4-column svg {
+  display: block;
+  width: 100%;
+}
+
+.c4-hole {
+  fill: var(--ybz-color-bg-recessed);
+  stroke: var(--ybz-color-border-input);
+  stroke-width: var(--ybz-border-width-hairline);
+}
+
+.c4-solid {
+  fill: var(--ybz-color-text-primary);
+}
+
+.c4-ring {
+  fill: none;
+  stroke: var(--ybz-color-text-primary);
+  stroke-width: var(--c4-ring-stroke);
+}
+
+.c4-solid,
+.c4-ring {
+  transition:
+    rx var(--ybz-motion-duration-tab) var(--ybz-motion-easing-standard),
+    fill var(--ybz-motion-duration-tab) var(--ybz-motion-easing-standard),
+    stroke var(--ybz-motion-duration-tab) var(--ybz-motion-easing-standard);
+}
+
+.c4-latest {
+  fill: none;
+  stroke: var(--ybz-color-text-primary);
+  stroke-width: var(--c4-latest-stroke);
+}
+
+.c4-pointer {
+  fill: none;
+  stroke: var(--ybz-color-text-ghost);
+  stroke-width: var(--c4-pointer-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Where the disc would land: the same shape in grey. */
+.c4-preview {
+  visibility: hidden;
+}
+
+.c4-preview .c4-solid {
+  fill: var(--ybz-color-text-ghost);
+}
+
+.c4-preview .c4-ring {
+  stroke: var(--ybz-color-text-ghost);
+}
+
+.c4-column[aria-disabled='false']:focus-visible .c4-preview {
+  visibility: visible;
+}
+
+.c4-column[aria-disabled='false']:focus-visible .c4-pointer {
+  stroke: var(--ybz-color-text-primary);
+}
+
+/* Touch screens keep a hover after a tap, so only a real pointer gets one. */
+@media (hover: hover) {
+  .c4-column[aria-disabled='false']:hover {
+    background: var(--ybz-color-state-active);
+  }
+
+  .c4-column[aria-disabled='false']:hover .c4-preview {
+    visibility: visible;
+  }
+
+  .c4-column[aria-disabled='false']:hover .c4-pointer {
+    stroke: var(--ybz-color-text-primary);
+  }
+}
+
+/* Game over: everything but the winning discs steps back. */
+.c4-board[data-over='true']:has([data-won='true']) g[data-won='false'] > .c4-solid {
+  fill: var(--ybz-color-text-disabled);
+}
+
+.c4-board[data-over='true']:has([data-won='true']) g[data-won='false'] > .c4-ring {
+  stroke: var(--ybz-color-text-disabled);
+}

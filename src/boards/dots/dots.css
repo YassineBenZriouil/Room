@@ -1,0 +1,275 @@
+/* Dots and Boxes. Sizes come from the width the board is given, never from the window. */
+
+.dots {
+  --dots-player: 56px;
+  --dots-mark: 24px;
+  --dots-guide: var(--ybz-border-width-hairline);
+  --dots-drawn: var(--ybz-space-1);
+  --dots-latest: var(--ybz-space-2);
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--ybz-space-4);
+  width: 100%;
+  max-width: var(--ybz-size-panel-wide);
+}
+
+.dots-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ybz-space-3);
+}
+
+.dots-status {
+  min-width: 0;
+  position: relative;
+  overflow-wrap: anywhere;
+}
+
+.dots-status strong {
+  display: block;
+  font-size: var(--ybz-type-display-size-mobile);
+  font-weight: var(--ybz-type-display-weight);
+  letter-spacing: var(--ybz-type-display-tracking);
+  line-height: var(--room-line-height-tight);
+}
+
+/* Keeps its line when there is nothing to say, so the board does not move. */
+.dots-status .dots-waiting {
+  display: flex;
+  gap: var(--ybz-space-1);
+  white-space: nowrap;
+}
+
+.dots-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dots-detail {
+  display: block;
+  min-height: calc(var(--ybz-type-body-line-height) * 1em);
+  margin-top: var(--ybz-space-1);
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-value-size);
+}
+
+.dots-badge {
+  flex: none;
+  padding: var(--ybz-space-half) var(--ybz-space-2);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-badge-border);
+  border-radius: var(--ybz-badge-radius);
+  color: var(--ybz-badge-text);
+  font-size: var(--ybz-badge-font-size);
+  font-weight: var(--ybz-badge-font-weight);
+}
+
+.dots-players {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ybz-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dots-players li {
+  display: flex;
+  align-items: center;
+  gap: var(--ybz-space-3);
+  min-height: var(--dots-player);
+  padding: var(--ybz-space-1) var(--ybz-space-3);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-subtle);
+  border-radius: var(--ybz-radius-control);
+  transition: border-color var(--ybz-motion-duration-hover) var(--ybz-motion-easing-standard);
+}
+
+.dots-players li[data-turn='true'] {
+  border-color: var(--ybz-color-text-primary);
+}
+
+.dots-role:empty {
+  display: none;
+}
+
+.dots-players li[data-left='true'] .dots-name {
+  color: var(--ybz-color-text-muted);
+  font-weight: var(--ybz-font-weight-regular);
+}
+
+.dots-mark {
+  flex: none;
+  width: var(--dots-mark);
+  height: var(--dots-mark);
+}
+
+.dots-person {
+  min-width: 0;
+}
+
+.dots-name {
+  display: block;
+  overflow: hidden;
+  font-size: var(--ybz-type-value-size);
+  font-weight: var(--ybz-font-weight-semibold);
+  letter-spacing: var(--ybz-tracking-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dots-role {
+  display: block;
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-caption-size);
+  line-height: var(--ybz-type-caption-line-height);
+}
+
+.dots-score {
+  margin-left: auto;
+  font-size: var(--ybz-type-display-size-mobile);
+  font-weight: var(--ybz-type-display-weight);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--ybz-type-display-tracking);
+  line-height: var(--room-line-height-tight);
+}
+
+.dots-unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Patterns */
+
+.dots-fill {
+  fill: var(--ybz-color-text-primary);
+}
+
+.dots-frame,
+.dots-stripes {
+  fill: none;
+  stroke: var(--ybz-color-text-primary);
+  stroke-width: 6;
+}
+
+.dots-stripes {
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+/* The board */
+
+.dots-board {
+  position: relative;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--ybz-color-surface-card);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-default);
+  border-radius: var(--ybz-radius-card);
+}
+
+.dots-picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.dots-dots {
+  fill: var(--ybz-color-text-primary);
+}
+
+.dots-hit {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  transform: translate(-50%, -50%);
+  cursor: default;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The shape above would cut the outline off, so the line shows the focus instead. */
+.dots-hit:focus-visible {
+  outline: none;
+}
+
+.dots-hit[aria-disabled='false'] {
+  cursor: pointer;
+}
+
+.dots-line {
+  position: absolute;
+  width: var(--dots-guide);
+  height: var(--dots-guide);
+  background: var(--ybz-color-border-input);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition:
+    background-color var(--ybz-motion-duration-hover) var(--ybz-motion-easing-standard),
+    width var(--ybz-motion-duration-hover) var(--ybz-motion-easing-standard),
+    height var(--ybz-motion-duration-hover) var(--ybz-motion-easing-standard);
+}
+
+[data-across='true'] > .dots-line {
+  height: var(--dots-thickness, var(--dots-guide));
+}
+
+[data-across='false'] > .dots-line {
+  width: var(--dots-thickness, var(--dots-guide));
+}
+
+/* The guides step back while there is nothing to choose. */
+[data-open='false'] .dots-line {
+  background: var(--ybz-color-border-subtle);
+}
+
+.dots-board .dots-line[data-drawn='true'] {
+  --dots-thickness: var(--dots-drawn);
+
+  background: var(--ybz-color-text-muted);
+}
+
+.dots-board .dots-line[data-latest='true'] {
+  --dots-thickness: var(--dots-latest);
+
+  background: var(--ybz-color-text-primary);
+}
+
+.dots-hit[aria-disabled='false']:focus-visible + .dots-line {
+  --dots-thickness: var(--dots-drawn);
+
+  background: var(--ybz-color-text-ghost);
+}
+
+.dots-hit:focus-visible + .dots-line {
+  z-index: 1;
+  outline: var(--ybz-focus-width) solid var(--ybz-focus-color);
+  outline-offset: var(--ybz-space-1);
+  border-radius: var(--ybz-space-half);
+}
+
+/* Touch screens keep a hover after a tap, so only a real pointer gets one. */
+@media (hover: hover) {
+  .dots-hit[aria-disabled='false']:hover + .dots-line {
+    --dots-thickness: var(--dots-latest);
+
+    background: var(--ybz-color-text-ghost);
+  }
+}
+
+/* High contrast modes drop backgrounds unless they are system colours. */
+@media (forced-colors: active) {
+  .dots-line[data-drawn='true'],
+  .dots-hit[aria-disabled='false']:hover + .dots-line {
+    background: CanvasText;
+  }
+}
