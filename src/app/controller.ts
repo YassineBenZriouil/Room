@@ -3,13 +3,14 @@
 import { startCall, type Call, type StartCall } from '../audio/call';
 import type { Connect, Mic, RoomSession } from '../net/types';
 import { createRoomCode, readHash } from '../room/code';
+import { openGameTable, type GameTable } from './gameTable';
 import { loadInside, loadMic, loadName, loadSound, saveInside, saveMic, saveName, saveSound } from './storage';
 
 export type View =
   | { screen: 'start' }
   | { screen: 'damaged' }
   | { screen: 'name'; code: string }
-  | { screen: 'room'; code: string; session: RoomSession; call: Call };
+  | { screen: 'room'; code: string; session: RoomSession; call: Call; table: GameTable };
 
 export interface Controller {
   subscribe: (listener: () => void) => () => void;
@@ -40,6 +41,7 @@ export function createController(
     if (view.screen !== 'room') return;
     // First, so the recording light goes off at once.
     view.call.stop();
+    view.table.close();
     void view.session.leave();
   };
 
@@ -57,7 +59,7 @@ export function createController(
     joinedHere.add(code);
     const session = connect({ code, name });
     const call = openCall(session, { choice, mayAsk, onChoice: saveMic, sound: loadSound(), onSound: saveSound });
-    show({ screen: 'room', code, session, call });
+    show({ screen: 'room', code, session, call, table: openGameTable(session) });
   };
 
   const followHash = () => {

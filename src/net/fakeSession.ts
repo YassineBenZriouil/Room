@@ -1,4 +1,5 @@
 // A session with no network, for tests. The test plays the part of the other people.
+import type { TableLink } from '../table';
 import type { ConnectOptions, Mic, RemoteStream, RoomSession, RoomSnapshot } from './types';
 
 export interface FakeSession extends RoomSession {
@@ -10,6 +11,7 @@ export interface FakeSession extends RoomSession {
   readonly sent: () => { stream: MediaStream | null; mic: Mic };
   readonly replaced: () => readonly [MediaStreamTrack, MediaStreamTrack][];
   receive: (streams: readonly RemoteStream[]) => void;
+  openTable: (link: TableLink) => void;
 }
 
 export function createFakeSession(options: ConnectOptions): FakeSession {
@@ -20,6 +22,7 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
   let mic: Mic = 'off';
   const replaced: [MediaStreamTrack, MediaStreamTrack][] = [];
   let streams: readonly RemoteStream[] = [];
+  let tableLink: TableLink | null = null;
   let snapshot: RoomSnapshot = {
     status: 'joining',
     reason: null,
@@ -64,6 +67,11 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
       mic = next;
     },
     getStreams: () => streams,
+    getTableLink: () => tableLink,
+    openTable: (link) => {
+      tableLink = link;
+      update({});
+    },
     retry: () => {
       retries += 1;
     },

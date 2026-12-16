@@ -1,3 +1,5 @@
+import type { TableLink } from '../table';
+
 export type RoomStatus =
   | 'joining'
   | 'waiting'
@@ -77,6 +79,8 @@ export interface RoomSession {
   setMic: (mic: Mic) => void;
   /** Never includes my own other tabs. Subscribers are told when it changes. */
   getStreams: () => readonly RemoteStream[];
+  /** The network side of the game table. Null until it is ready; subscribers are told. */
+  getTableLink: () => TableLink | null;
   /** Looks for the relays again at once. It also happens by itself, with growing waits. */
   retry: () => void;
   leave: () => Promise<void>;

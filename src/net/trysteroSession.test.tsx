@@ -28,8 +28,14 @@ function makeRoom(code: string) {
   };
   const peers: Record<string, string> = {};
   const quiet = new Set<string>();
-  const actions: Record<string, { send: ReturnType<typeof vi.fn>; hear: (value: unknown, context: { peerId: string }) => void }> = {};
+  const actions: Record<string, { send: ReturnType<typeof vi.fn>; hear: (value: unknown, context: { peerId: string; userId?: string }) => void }> = {};
   const names: Record<string, unknown> = {};
+  const shared = {
+    value: null as unknown,
+    meta: null as { userId: string; peerId: string } | null,
+    validate: (() => false) as (next: unknown, context: { prev: unknown; userId: string; peerId: string }) => boolean,
+    set: vi.fn<(value: unknown) => Promise<void>>(() => Promise.resolve()),
+  };
   const streamHandlers = new Set<(stream: MediaStream, context: { peerId: string; userId: string }) => void>();
   let finishLeave = () => {};
   const room = {
@@ -37,6 +43,7 @@ function makeRoom(code: string) {
     quiet,
     actions,
     names,
+    shared,
     hearMic: (() => false) as (value: unknown, context: { peerId: string }) => unknown,
     validate: (() => false) as (value: unknown) => boolean,
     set: vi.fn(() => Promise.resolve()),
@@ -90,6 +97,10 @@ function makeRoom(code: string) {
           return () => {};
         },
         };
+      },
+      makeState: (_: string, __: unknown, config: { validate: typeof shared.validate }) => {
+        shared.validate = config.validate;
+        return { get: () => shared.value, getMeta: () => shared.meta, set: shared.set, onChange: on('shared') };
       },
       onPeerStream: (handler: (stream: MediaStream, context: { peerId: string; userId: string }) => void) => {
         streamHandlers.add(handler);
@@ -592,5 +603,78 @@ describe('the app with the Trystero session', () => {
     await flush();
     expect(log).toEqual([`join ${CODE}`, `leave ${CODE}`, `left ${CODE}`, `join ${CODE_2}`]);
     controller.dispose();
+  });
+});
+
+describe('the link for the game table', () => {
+  const open = async () => {
+    const session = await start();
+    const link = session.getTableLink()!;
+    const changed = vi.fn();
+    link.subscribe(changed);
+    return { session, link, changed };
+  };
+
+  it('lists everyone with their tabs, my own other tabs too, and says who is reconnecting', async () => {
+    const { link, changed } = await open();
+    expect(link.me).toEqual({ person: 'me', tab: 'me-1' });
+    expect(link.getPeople()).toEqual([{ id: 'me', name: 'Ana', tabs: ['me-1'], here: true }]);
+    Object.assign(room().peers, { p1: 'sam', p2: 'me', p3: 'sam' });
+    room().names['sam'] = { name: 'Sam' };
+    room().emit('peerJoin', { peerId: 'p1' });
+    expect(changed).toHaveBeenCalled();
+    const people = link.getPeople();
+    expect(people).toEqual([
+      { id: 'me', name: 'Ana', tabs: ['me-1', 'p2'], here: true },
+      { id: 'sam', name: 'Sam', tabs: ['p1', 'p3'], here: true },
+    ]);
+    room().emit('peerJoin', { peerId: 'p1' });
+    expect(link.getPeople()).toBe(people);
+    // A second tab of someone is not news for the room, but it is for the table.
+    changed.mockClear();
+    room().drop('p3');
+    expect(changed).toHaveBeenCalled();
+    room().quiet.add('p1');
+    room().emit('userJoin');
+    expect(link.getPeople()[1]).toEqual({ id: 'sam', name: 'Sam', tabs: [], here: false });
+    room().drop('p1');
+    expect(link.getPeople()[1]).toMatchObject({ id: 'sam', here: false });
+    await act(() => vi.advanceTimersByTimeAsync(HOLD_MS + 1_000));
+    expect(link.getPeople()).toHaveLength(1);
+  });
+
+  it('sends to one person or to everyone, and takes the sender from Trystero', async () => {
+    const { link } = await open();
+    const table = room().actions['table']!;
+    link.send({ t: 'x' }, 'sam');
+    link.send({ t: 'y' }, null);
+    expect(table.send.mock.calls).toEqual([[{ t: 'x' }, { target: 'sam' }], [{ t: 'y' }, {}]]);
+    const heard = vi.fn();
+    link.onMessage(heard);
+    table.hear({ person: 'ana' }, { userId: 'sam', peerId: 'p1' });
+    expect(heard).toHaveBeenCalledExactlyOnceWith({ person: 'ana' }, { person: 'sam', tab: 'p1' });
+  });
+
+  it('gives the shared value as one object until it changes, and only accepts its real host', async () => {
+    const { session, link, changed } = await open();
+    expect(link.getShared()).toBeNull();
+    const { shared } = room();
+    shared.value = { v: 1, move: 1, host: 'sam', tab: 'p1', table: null };
+    shared.meta = { userId: 'sam', peerId: 'p1' };
+    room().emit('shared');
+    expect(changed).toHaveBeenCalledOnce();
+    const value = link.getShared();
+    expect(value).toEqual({ value: shared.value, writer: { person: 'sam', tab: 'p1' } });
+    expect(link.getShared()).toBe(value);
+    expect(shared.validate(shared.value, { prev: null, userId: 'sam', peerId: 'p1' })).toBe(true);
+    expect(shared.validate(shared.value, { prev: null, userId: 'zoe', peerId: 'p9' })).toBe(false);
+    expect(shared.validate({ x: 1 }, { prev: null, userId: 'sam', peerId: 'p1' })).toBe(false);
+    shared.set.mockRejectedValueOnce(new Error('too large'));
+    link.setShared('x');
+    void session.leave();
+    link.setShared('y');
+    link.send('z', null);
+    expect(shared.set).toHaveBeenCalledExactlyOnceWith('x');
+    expect(room().actions['table']!.send).not.toHaveBeenCalled();
   });
 });

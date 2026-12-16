@@ -7,6 +7,8 @@ import { createQualityTracker, readStats, worst, type Sample } from './quality';
 import { createRetry } from './retry';
 import { deriveStatus, wasTurnedAway, type RoomFacts } from './status';
 import { isQuiet, steadyConnection } from './steady';
+import { openTableChannel, type TableChannel } from './tableLink';
+import type { LinkPerson, TableLink } from '../table';
 import { readTurnConfig } from './turn';
 import type { Connect, Gap, Mic, Person, Quality, RemoteStream, RoomSnapshot } from './types';
 
@@ -93,6 +95,8 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   let sayGoodbye: () => Promise<unknown> = () => Promise.resolve();
 
   let room: Room | null = null;
+  let tableChannel: TableChannel | null = null;
+  let tableLink: TableLink | null = null;
   let readName: (id: string) => string | null = () => null;
   let writeName: (next: string) => void = () => {};
   // Sound is sent per tab, so the microphone state is too: one entry per tab, never per person.
@@ -109,6 +113,7 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   let selfName = name;
   let selfVoice: Voice = { mic: 'off' };
   let selfId: string | null = null;
+  let selfTab: string | null = null;
   let ended: RoomFacts['ended'] = null;
   let broken: RoomFacts['broken'] = window.isSecureContext === false ? 'insecure' : null;
   let relayFailed = false;
@@ -215,6 +220,18 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
 
   let snapshot = read();
 
+  /** Everyone for the game table, me included, with the tabs that can be reached. */
+  const readTablePeople = (): LinkPerson[] => {
+    const peers = Object.entries(room?.getPeers() ?? {}).filter(([peerId]) => !isPeerQuiet(peerId));
+    const tabsOf = (id: string | null) => peers.flatMap(([peerId, { userId }]) => (userId === id ? [peerId] : []));
+    const others = snapshot.others.map(({ id, name, connection }) => {
+      const tabs = tabsOf(id);
+      return { id, name, tabs, here: connection === 'connected' && tabs.length > 0 };
+    });
+    if (selfId === null || selfTab === null) return others;
+    return [{ id: selfId, name: selfName, tabs: [selfTab, ...tabsOf(selfId)], here: true }, ...others];
+  };
+
   const tellListeners = () => {
     for (const listener of [...listeners]) listener();
   };
@@ -317,9 +334,10 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
     checkGroup();
     const next = read();
     // React compares snapshots by identity, so an unchanged one must stay the same object.
-    if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
-    snapshot = next;
-    tellListeners();
+    const changed = JSON.stringify(next) !== JSON.stringify(snapshot);
+    if (changed) snapshot = next;
+    tableChannel?.peopleChanged();
+    if (changed) tellListeners();
   };
 
   const stop = () => {
@@ -329,6 +347,7 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   const closeRoom = (): Promise<void> => {
     if (leaving) return leaving;
     stop();
+    tableChannel?.close();
     streams.clear();
     sentTo.clear();
     mics.clear();
@@ -370,6 +389,8 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
         code,
       );
       room = joined;
+      const channel = openTableChannel(joined);
+      tableChannel = channel;
 
       // Set before anyone can connect, so the name arrives with the person.
       const profile = joined.makeUserState<Profile>('profile', null, {
@@ -469,7 +490,11 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       joined.getSelf().then(
         (self) => {
           selfId = self.userId;
+          selfTab = self.peerId;
           refresh();
+          if (leaving) return;
+          tableLink = channel.link({ person: self.userId, tab: self.peerId }, readTablePeople);
+          tellListeners();
         },
         () => fail('setup'),
       );
@@ -540,6 +565,7 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       tellMic();
     },
     getStreams: () => [...streams.values()].filter(({ personId }) => personId !== selfId),
+    getTableLink: () => tableLink,
     retry: () => {
       if (ended || broken || !navigator.onLine) return;
       relayFailed = false;

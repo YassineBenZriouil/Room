@@ -9,9 +9,9 @@ Open a link and you are in an audio call with 2 to 4 people, with small games to
 | 2 | Audio call | Done |
 | 3 | Call quality and devices | Built; 15-minute call and real headset not tested yet |
 | 4 | Connection resilience | Built; a real Wi-Fi drop not tested yet |
-| 5 | Game framework and Connect 4 | Not started |
-| 6 | Draw and guess | Not started |
-| 7 | More games | Not started |
+| 5 | Game framework and Connect 4 | Done |
+| 6 | Draw and guess | Built; drawing with a finger or pen on a real device not tested yet |
+| 7 | More games | Done |
 | 8 | Mobile and PWA | Not started |
 | 9 | Accessibility, privacy and performance | Not started |
 | 10 | Ship | Not started |
@@ -206,9 +206,9 @@ Connection states, always shown as text:
 **Tests:** Connect 4 wins in all directions, draw, full column, wrong turn. Framework: duplicate and late moves, unknown player, late watcher, handover, two people starting a game at once. A lint rule stops games importing `src/net`.
 
 **Done when**
-- [ ] Two people finish a game and play again while in the call, and a third can watch.
-- [ ] Refreshing in the middle of a game brings the player back to it.
-- [ ] The host leaving does not freeze the game.
+- [x] Two people finish a game and play again while in the call, and a third can watch.
+- [x] Refreshing in the middle of a game brings the player back to it.
+- [x] The host leaving does not freeze the game.
 
 **Try it:** play Connect 4 in two browsers and refresh one halfway through.
 
@@ -225,9 +225,9 @@ Connection states, always shown as text:
 **Tests:** guess matching (case, accents, spaces); scoring; turn order when people leave; timer; stroke packing and redrawing; the word never appears in shared state.
 
 **Done when**
-- [ ] A full game works with three people, and drawing feels live.
-- [ ] A late joiner sees the current drawing.
-- [ ] The word cannot be found in the messages sent to guessers.
+- [x] A full game works with three people, and drawing feels live.
+- [x] A late joiner sees the current drawing.
+- [x] The word cannot be found in the messages sent to guessers.
 
 **Try it:** play one round with three browser profiles, or with a friend if a preview is online.
 
@@ -242,8 +242,8 @@ Connection states, always shown as text:
 **Tests:** full rules tests for each game, plus one shared test set that every game must pass (JSON state, illegal moves refused, always ends, someone leaves).
 
 **Done when**
-- [ ] Both games can be played from start to finish and pass the shared tests.
-- [ ] Neither game needed changes in `src/net`.
+- [x] Both games can be played from start to finish and pass the shared tests.
+- [x] Neither game needed changes in `src/net`.
 
 **Try it:** play each new game once with the largest group available.
 

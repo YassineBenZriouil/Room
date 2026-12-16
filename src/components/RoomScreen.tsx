@@ -3,7 +3,9 @@ import type { Call, Notice } from '../audio/call';
 import type { MicProblem } from '../audio/microphone';
 import type { ProcessingKey } from '../audio/settings';
 import { MAX_PEOPLE, type Gap, type Mic, type Quality, type RoomSession, type RoomSnapshot, type RoomStatus, type UnavailableReason } from '../net';
+import type { GameTable } from '../app/gameTable';
 import CopyLink from './CopyLink';
+import GameArea from './GameArea';
 import Icon, { type IconName } from './Icon';
 import QualityBars from './QualityBars';
 import SoundPanel from './SoundPanel';
@@ -11,6 +13,7 @@ import SoundPanel from './SoundPanel';
 interface Props {
   session: RoomSession;
   call: Call;
+  table: GameTable;
   onLeave: () => void;
   onJoinAgain: () => void;
   onCreate: () => void;
@@ -133,9 +136,15 @@ const LIVE: Record<Exclude<RoomStatus, 'left' | 'full'>, { icon: IconName; text:
   unavailable: { icon: 'alert', text: 'Not connected' },
 };
 
-export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCreate }: Props) {
+const noTable = () => () => {};
+
+export default function RoomScreen({ session, call, table, onLeave, onJoinAgain, onCreate }: Props) {
   const room = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const audio = useSyncExternalStore(call.subscribe, call.getSnapshot);
+  const engine = useSyncExternalStore(table.subscribe, table.getEngine);
+  const stage = useSyncExternalStore(engine?.subscribe ?? noTable, () => engine?.getSnapshot().stage ?? 'idle');
+  // With a game on the table, the call takes less room.
+  const isPlaying = stage !== 'idle';
   const ending = endingOf(room);
   const title = ending?.title ?? 'Your room';
   const heading = useRef<HTMLHeadingElement>(null);
@@ -144,11 +153,17 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
   const soundButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    // On a phone with a game, the button is at the bottom and the settings are further up.
+    if (soundOpen) document.getElementById('sound')?.scrollIntoView?.({ block: 'nearest' });
+  }, [soundOpen]);
+
+  useEffect(() => {
     if (shownTitle.current === title) return;
     shownTitle.current = title;
     heading.current?.focus();
   }, [title]);
 
+  const present = room.others.filter(({ connection }) => connection === 'connected').length + 1;
   const live = ending || room.status === 'left' || room.status === 'full' ? null : LIVE[room.status];
   const isLost = room.status === 'unavailable';
 
@@ -176,176 +191,179 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
       )}
 
       {live && (
-        <>
-          <p className="status" role="status">
-            <Icon name={live.icon} />
-            <span>
-              {live.text}
-              {room.status === 'reconnecting' &&
-                (room.reason === 'offline'
-                  ? '. This browser is offline. The call goes on when your connection is back.'
-                  : '. This happens by itself.')}
-            </span>
-          </p>
+        <div className="room" data-playing={isPlaying}>
+          <div className="call">
+            <p className="status" role="status" data-fine={room.status === 'connected'}>
+              <Icon name={live.icon} />
+              <span>
+                {live.text}
+                {room.status === 'reconnecting' &&
+                  (room.reason === 'offline'
+                    ? '. This browser is offline. The call goes on when your connection is back.'
+                    : '. This happens by itself.')}
+              </span>
+            </p>
 
-          {isLost && (
-            <>
+            {isLost && (
+              <>
+                <p className="notice" role="alert">
+                  <Icon name="alert" />
+                  <span>{UNAVAILABLE[room.reason ?? 'relays']}</span>
+                </p>
+                {room.reason !== 'offline' && (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        // This button goes away, so the focus needs another place.
+                        heading.current?.focus();
+                        session.retry();
+                      }}
+                    >
+                      Try again now
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {room.gaps.length > 0 && (
               <p className="notice" role="alert">
                 <Icon name="alert" />
-                <span>{UNAVAILABLE[room.reason ?? 'relays']}</span>
+                <span>
+                  {room.gaps.map(gapText).join(' ')} A network may be blocking the direct connection. Room keeps
+                  trying, and another network can help.
+                </span>
               </p>
-              {room.reason !== 'offline' && (
-                <div className="actions">
+            )}
+
+            {room.someoneBlocked && (
+              <p className="notice" role="alert">
+                <Icon name="alert" />
+                <span>
+                  Could not connect directly to someone. One of your networks may block direct connections. Trying another
+                  network can help.
+                </span>
+              </p>
+            )}
+
+            {audio.problem && (
+              <p className="notice" role="alert">
+                <Icon name="alert" />
+                <span>{MIC_PROBLEM[audio.problem]} You can still listen.</span>
+              </p>
+            )}
+
+            <div className="live" aria-live="polite">
+              {audio.notices.length > 0 && (
+                <div className="notice notice-quiet">
+                  <Icon name="alert" />
+                  <span>{audio.notices.map(noticeText).join(' ')}</span>
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className="btn btn-ghost"
                     onClick={() => {
-                      // This button goes away, so the focus needs another place.
-                      heading.current?.focus();
-                      session.retry();
+                      call.dismissNotices();
+                      soundButton.current?.focus();
                     }}
                   >
-                    Try again now
+                    OK
                   </button>
                 </div>
               )}
-            </>
-          )}
+            </div>
 
-          {room.gaps.length > 0 && (
-            <p className="notice" role="alert">
-              <Icon name="alert" />
-              <span>
-                {room.gaps.map(gapText).join(' ')} A network may be blocking the direct connection. Room keeps
-                trying, and another network can help.
-              </span>
-            </p>
-          )}
-
-          {room.someoneBlocked && (
-            <p className="notice" role="alert">
-              <Icon name="alert" />
-              <span>
-                Could not connect directly to someone. One of your networks may block direct connections. Trying another
-                network can help.
-              </span>
-            </p>
-          )}
-
-          {audio.problem && (
-            <p className="notice" role="alert">
-              <Icon name="alert" />
-              <span>{MIC_PROBLEM[audio.problem]} You can still listen.</span>
-            </p>
-          )}
-
-          <div className="live" aria-live="polite">
-            {audio.notices.length > 0 && (
-              <div className="notice notice-quiet">
-                <Icon name="alert" />
-                <span>{audio.notices.map(noticeText).join(' ')}</span>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => {
-                    call.dismissNotices();
-                    soundButton.current?.focus();
-                  }}
-                >
-                  OK
+            {audio.soundBlocked && (
+              <div className="actions">
+                <button type="button" className="btn btn-primary" onClick={call.hear}>
+                  Tap to hear the call
                 </button>
               </div>
             )}
-          </div>
 
-          {audio.soundBlocked && (
-            <div className="actions">
-              <button type="button" className="btn btn-primary" onClick={call.hear}>
-                Tap to hear the call
-              </button>
-            </div>
-          )}
-
-          <div className="card">
-            <div className="card-head">
-              <h2 className="label">People</h2>
-              <span className="count">
-                {room.others.length + 1} of {MAX_PEOPLE}
-              </span>
-            </div>
-            <ul className="people" aria-label="People in the room">
-              <PersonRow
-                name={room.selfName}
-                state={
-                  audio.selfSpeaking ? 'speaking' : audio.mic !== 'on' && room.liveInAnotherTab ? 'elsewhere' : audio.mic
-                }
-                you
-              />
-              {room.others.map((person) => (
+            <div className="card">
+              <div className="card-head">
+                <h2 className="label">People</h2>
+                <span className="count">
+                  {room.others.length + 1} of {MAX_PEOPLE}
+                </span>
+              </div>
+              <ul className="people" aria-label="People in the room">
                 <PersonRow
-                  key={person.id}
-                  name={person.name ?? 'Someone without a name'}
-                  // What is heard counts for more than what was told, so nobody who is heard looks muted.
+                  name={room.selfName}
                   state={
-                    person.connection === 'reconnecting'
-                      ? 'reconnecting'
-                      : audio.speaking.includes(person.id)
-                        ? 'speaking'
-                        : (person.mic ?? 'unknown')
+                    audio.selfSpeaking ? 'speaking' : audio.mic !== 'on' && room.liveInAnotherTab ? 'elsewhere' : audio.mic
                   }
-                  quality={person.quality}
+                  you
                 />
-              ))}
-            </ul>
+                {room.others.map((person) => (
+                  <PersonRow
+                    key={person.id}
+                    name={person.name ?? 'Someone without a name'}
+                    // What is heard counts for more than what was told, so nobody who is heard looks muted.
+                    state={
+                      person.connection === 'reconnecting'
+                        ? 'reconnecting'
+                        : audio.speaking.includes(person.id)
+                          ? 'speaking'
+                          : (person.mic ?? 'unknown')
+                    }
+                    quality={person.quality}
+                  />
+                ))}
+              </ul>
+            </div>
+
+            {room.openInAnotherTab && (
+              <p className="note">
+                You also have this room open in another tab.
+                {room.liveInAnotherTab && ' Its microphone is on, so others can hear you there.'}
+              </p>
+            )}
+
+            <CopyLink quiet={audio.soundBlocked || isLost || isPlaying}>
+              {/* One button for every state, so it keeps the focus when its label changes. */}
+              <button
+                type="button"
+                className="btn btn-ghost btn-mic"
+                aria-disabled={audio.asking}
+                onClick={audio.mic === 'off' ? call.turnOnMic : call.toggleMute}
+              >
+                {audio.asking
+                  ? (isPlaying ? 'Allow mic' : 'Allow the microphone')
+                  : { on: 'Mute', muted: 'Unmute', off: isPlaying ? 'Turn on mic' : 'Turn on microphone' }[audio.mic]}
+              </button>
+              <button
+                ref={soundButton}
+                type="button"
+                className="btn btn-ghost"
+                aria-expanded={soundOpen}
+                aria-controls={soundOpen ? 'sound' : undefined}
+                onClick={() => setSoundOpen(!soundOpen)}
+              >
+                Sound
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={onLeave}>
+                Leave
+              </button>
+            </CopyLink>
+
+            {soundOpen && (
+              <SoundPanel
+                id="sound"
+                call={call}
+                audio={audio}
+                others={room.others}
+                onClose={() => {
+                  setSoundOpen(false);
+                  soundButton.current?.focus();
+                }}
+              />
+            )}
           </div>
-
-          {room.openInAnotherTab && (
-            <p className="note">
-              You also have this room open in another tab.
-              {room.liveInAnotherTab && ' Its microphone is on, so others can hear you there.'}
-            </p>
-          )}
-
-          <CopyLink quiet={audio.soundBlocked || isLost}>
-            {/* One button for every state, so it keeps the focus when its label changes. */}
-            <button
-              type="button"
-              className="btn btn-ghost btn-mic"
-              aria-disabled={audio.asking}
-              onClick={audio.mic === 'off' ? call.turnOnMic : call.toggleMute}
-            >
-              {audio.asking
-                ? 'Allow the microphone'
-                : { on: 'Mute', muted: 'Unmute', off: 'Turn on microphone' }[audio.mic]}
-            </button>
-            <button
-              ref={soundButton}
-              type="button"
-              className="btn btn-ghost"
-              aria-expanded={soundOpen}
-              aria-controls={soundOpen ? 'sound' : undefined}
-              onClick={() => setSoundOpen(!soundOpen)}
-            >
-              Sound
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={onLeave}>
-              Leave
-            </button>
-          </CopyLink>
-
-          {soundOpen && (
-            <SoundPanel
-              id="sound"
-              call={call}
-              audio={audio}
-              others={room.others}
-              onClose={() => {
-                setSoundOpen(false);
-                soundButton.current?.focus();
-              }}
-            />
-          )}
-        </>
+          {engine && <GameArea engine={engine} present={present} />}
+        </div>
       )}
     </section>
   );

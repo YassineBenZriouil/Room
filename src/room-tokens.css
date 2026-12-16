@@ -14,4 +14,9 @@
   --room-slider-track: 4px;
   --room-slider-knob: 18px;
   --room-level-height: 8px;
+  --room-call-width: clamp(240px, 26vw, 320px);
+  --room-voice-compact: 28px;
+  --room-game-columns: 220px;
+  /* The bar with Mute and Leave at the bottom of a phone, without the safe area. */
+  --room-bar-height: 60px;
 }

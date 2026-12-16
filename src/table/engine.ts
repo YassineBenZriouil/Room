@@ -40,7 +40,7 @@ export interface TableSnapshot {
   readonly seated: boolean;
   /** I have a seat, but another tab of mine plays. `playHere` moves it to this one. */
   readonly elsewhere: boolean;
-  /** The rules could not be downloaded. `retry` tries again. */
+  /** The rules could not be downloaded. Only a new page load can try again: see `LoadProblem`. */
   readonly failed: boolean;
   /** What I can do now. The host still checks it. */
   readonly can: Readonly<Record<'choose' | 'sit' | 'stand' | 'start' | 'again' | 'stop', boolean>>;
@@ -63,7 +63,6 @@ export interface TableEngine {
   /** Ends the game for everyone and clears the table. */
   stop: () => void;
   playHere: () => void;
-  retry: () => void;
   /** Saves the drawing now. Call it on `pagehide`. */
   flush: () => void;
   dispose: () => void;
@@ -97,7 +96,8 @@ const MAX_BODY_CHARS = 4_000;
 const MAX_DEFENCES = 3;
 const MAX_ROUNDS = 100;
 
-const NO_NAME = 'Someone';
+/** The name of a person this tab has not met yet. */
+export const NO_NAME = 'Someone';
 
 type Ask = { readonly what: 'sit' | 'stand' | 'start' | 'again' | 'stop' } | { readonly what: 'move'; readonly base: number; readonly move: Json };
 
@@ -766,10 +766,6 @@ export function createTable(options: TableOptions): TableEngine {
     again: command(() => ask({ what: 'again' })),
     stop: command(() => ask({ what: 'stop' })),
     playHere: command(() => {}),
-    retry: () => {
-      for (const [id, game] of games) if (game === 'failed') games.delete(id);
-      run();
-    },
     flush: drawings.save,
     dispose: () => {
       if (disposed) return;

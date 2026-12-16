@@ -6,6 +6,7 @@ import { createController, type Controller } from './app/controller';
 import { fakeStream, installDevices, installMicrophone } from './audio/fakeMedia';
 import { createFakeSession, type FakeSession } from './net/fakeSession';
 import { readHash } from './room/code';
+import { SimulatedNetwork } from './table/simulated';
 
 const CODE = 'AAAAAAAAAAAAAAAAAAAAAA';
 let sessions: FakeSession[] = [];
@@ -46,6 +47,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
   controller?.dispose();
   controller = null;
+});
+
+describe('the game table', () => {
+  it('opens with the room, shares the screen with the call, and closes when I leave', async () => {
+    const network = new SimulatedNetwork();
+    const link = network.join('ana');
+    const user = await joinAs('Ana');
+    update({ status: 'connected' });
+    expect(screen.queryByRole('heading', { name: 'Play a game' })).toBeNull();
+    const changes = vi.spyOn(link, 'subscribe');
+    act(() => session().openTable(link));
+    await user.click(screen.getByRole('button', { name: /^Quick quiz/ }));
+    expect(screen.getByText('Free seat', { selector: 'li:nth-child(2) *' })).toBeTruthy();
+    expect(button('Leave')).toBeTruthy();
+    expect(changes).toHaveBeenCalledOnce();
+    await user.click(button('Leave'));
+    expect(screen.queryByRole('heading', { name: 'Quick quiz' })).toBeNull();
+    network.stop();
+  });
 });
 
 describe('screens', () => {

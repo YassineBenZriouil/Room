@@ -4,6 +4,11 @@ import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
+const noTrystero = {
+  group: ['trystero', 'trystero/*', '@trystero-p2p/*'],
+  message: 'Use src/net instead. Only src/net may import Trystero.',
+};
+
 export default defineConfig([
   globalIgnores(['dist/', 'node_modules/']),
   js.configs.recommended,
@@ -21,11 +26,21 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
+          patterns: [noTrystero],
+        },
+      ],
+    },
+  },
+  {
+    // Rules, boards and the table reach the network only through the TableLink they are given.
+    files: ['src/{games,boards,table}/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
           patterns: [
-            {
-              group: ['trystero', 'trystero/*', '@trystero-p2p/*'],
-              message: 'Use src/net instead. Only src/net may import Trystero.',
-            },
+            noTrystero,
+            { group: ['**/net', '**/net/**'], message: 'Games know nothing about the network. Use TableLink from src/table.' },
           ],
         },
       ],

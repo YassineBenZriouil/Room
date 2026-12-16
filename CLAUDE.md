@@ -1,21 +1,27 @@
 # CLAUDE.md
 
-Room: open a link and talk, for 2 to 4 people. Small games come in later phases. It is a static web app with no backend: browsers connect directly to each other (WebRTC), and public Nostr relays only introduce them, through Trystero.
+Room: open a link and talk, for 2 to 4 people, with four small games to play while talking. It is a static web app with no backend: browsers connect directly to each other (WebRTC), and public Nostr relays only introduce them, through Trystero.
 
 `docs/PLAN.md` holds the decisions, the honest limits, the Trystero 0.27.0 facts and the ten phases. Read it before any change, work on one phase at a time, and update its status table.
 
 ## Layout
 
-- `src/net/`: everything about the network. `types.ts` (the `RoomSession` interface), `status.ts` (the state table as one pure function), `mic.ts` (one microphone state for a person with several tabs) and `quality.ts` (good, fair or weak), `hold.ts` (keeps people who dropped in the list for `HOLD_MS`), `group.ts` (who cannot hear whom, and who gives up a place when too many got in), `retry.ts` (growing waits) and `turn.ts` (optional TURN servers), all pure, `steady.ts` (the peer connection class given to Trystero, so that short drops heal), `trysteroSession.ts` (the real one), `fakeSession.ts` (for tests), `index.ts` (the way in).
+- `src/net/`: everything about the network. `types.ts` (the `RoomSession` interface), `status.ts` (the state table as one pure function), `mic.ts` (one microphone state for a person with several tabs) and `quality.ts` (good, fair or weak), `hold.ts` (keeps people who dropped in the list for `HOLD_MS`), `group.ts` (who cannot hear whom, and who gives up a place when too many got in), `retry.ts` (growing waits) and `turn.ts` (optional TURN servers), all pure, `steady.ts` (the peer connection class given to Trystero, so that short drops heal), `trysteroSession.ts` (the real one), `tableLink.ts` (the game table's side of the room), `fakeSession.ts` (for tests), `index.ts` (the way in).
 - `src/audio/`: the call, outside React and with no Trystero. `call.ts` joins the parts, talks to the session and is the only owner of the microphone stream, `microphone.ts` (the only `getUserMedia` call, permission and errors), `devices.ts` (lists and browser support), `settings.ts` (saved sound choices, pure), `speaking.ts` (pure threshold and hold), `meter.ts` (levels), `playback.ts` (one audio element per `peerId`), `fakeMedia.ts` (for tests).
-- `src/app/`: `controller.ts` decides the screen and owns the one open session and its call, outside React. `storage.ts` wraps browser storage.
+- `src/games/`: pure rules, one folder per game. `types.ts` is the contract, `catalog.ts` lists the games, `index.ts` downloads rules when a game is chosen, and `conformance.test.ts` runs on every game.
+- `src/boards/`: one React board per game, which only draws the state and reports actions. `index.ts` downloads them; `shared/` has the parts used by several.
+- `src/table/`: seats, host, handover, timers, secrets and drawings, for any game and outside React. `engine.ts` is the core and `link.ts` is the only thing it needs from a network. `simulated.ts` and `testWorld.ts` are for tests.
+- `src/app/`: `controller.ts` decides the screen and owns the one open session with its call and game table, outside React. `gameTable.ts` opens the table when the session is ready. `storage.ts` wraps browser storage.
 - `src/room/`: pure rules for room codes and names.
-- `src/components/`, `src/App.tsx`: the screens. React reads sessions through `useSyncExternalStore`.
+- `src/components/`, `src/App.tsx`: the screens. `GameArea.tsx` is everything around a board. React reads sessions through `useSyncExternalStore`.
 - `src/ybz-tokens.css`: verbatim copy of `YBZ-Design-System/dist/css/tokens.css` (1.0.0). Never edit it. Room's own values are `--room-*` in `src/room-tokens.css`.
 
 ## Network boundary
 
-- Only `src/net` may import Trystero; ESLint blocks it elsewhere.
+- Only `src/net` may import Trystero; ESLint blocks it elsewhere. Games, boards and the table may not import `src/net` either, also by ESLint.
+- To add a game, follow `docs/ADDING_A_GAME.md`. It needs no change in `src/net` or `src/table`.
+- The shared game state is a Trystero state: clocks more than 10 seconds apart break it, and it holds nothing secret.
+- A failed module download is remembered by the browser, so trying a game again reloads the page.
 - Trystero stays pinned to an exact version. It was recently rewritten, so check the installed types, not memory or old examples.
 - `APP_ID` never changes after release. Nothing personal goes into code sent to relays; tests use names such as Ana and Sam.
 - `steady.ts` depends on how Trystero 0.27.0 behaves. Before changing it or Trystero, read "Network drops" in the plan and measure drops of 10, 15 and 18 seconds again.
