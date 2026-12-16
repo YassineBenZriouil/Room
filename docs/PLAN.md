@@ -14,7 +14,7 @@ Open a link and you are in an audio call with 2 to 4 people, with small games to
 | 7 | More games | Done |
 | 8 | Mobile and PWA | Built; no real iPhone or Android phone tested yet |
 | 9 | Accessibility, privacy and performance | Built; VoiceOver and a one-hour call not tested yet |
-| 10 | Ship | Not started |
+| 10 | Ship | Public at https://ybz-room.vercel.app; a call between two real networks not tested yet |
 
 Every phase ends with something the user can try. Update this table when a phase is done.
 
@@ -311,9 +311,9 @@ Connection states, always shown as text:
 
 **What gets built**
 - README with dark and light screenshots, a short demo, the honest limits and the website link. Link preview image and page details.
-- `vercel.json` is ready (phase 9) and was tested on a local server that sends the same headers. Check them on the live site, also that a missing file in `/assets/` answers 404 without the long cache time: a browser that keeps such a 404 cannot recover with "Try again". If a changed theme script fails the build, copy the hash from the message. Check the pinned Trystero version and its relays one last time.
+- `vercel.json` is ready (phase 9) and was tested on a local server that sends the same headers. Checked on the live site. Vercel's Vite preset gives everything in `/assets/` a one-year cache, also a 404, and a browser that keeps a 404 cannot recover with "Try again". `vercel.json` therefore turns that off; the service worker keeps the files instead. If a changed theme script fails the build, copy the hash from the message. Check the pinned Trystero version and its relays one last time.
 
-Publishing steps, **each needing the user's approval:**
+Publishing steps, approved by the user:
 
 1. Create the public repository and push.
 2. Deploy to https://ybz-room.vercel.app.
