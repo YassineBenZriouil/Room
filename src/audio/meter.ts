@@ -8,6 +8,8 @@ export interface Meter {
   add: (key: string, stream: MediaStream) => void;
   remove: (key: string) => void;
   isSpeaking: (key: string) => boolean;
+  /** The loudness right now, 0 to 1. */
+  level: (key: string) => number;
   /** Browsers may hold audio processing back until the person has clicked something. */
   resume: () => void;
   stop: () => void;
@@ -18,6 +20,7 @@ interface Entry {
   analyser: AnalyserNode;
   detect: (level: number, now: number) => boolean;
   speaking: boolean;
+  level: number;
 }
 
 export function createMeter(onChange: () => void): Meter {
@@ -30,7 +33,8 @@ export function createMeter(onChange: () => void): Meter {
     for (const entry of entries.values()) {
       const samples = new Float32Array(entry.analyser.fftSize);
       entry.analyser.getFloatTimeDomainData(samples);
-      const speaking = entry.detect(rms(samples), Date.now());
+      entry.level = rms(samples);
+      const speaking = entry.detect(entry.level, Date.now());
       changed ||= speaking !== entry.speaking;
       entry.speaking = speaking;
     }
@@ -58,7 +62,7 @@ export function createMeter(onChange: () => void): Meter {
         const source = context.createMediaStreamSource(stream);
         const analyser = context.createAnalyser();
         source.connect(analyser);
-        entries.set(key, { source, analyser, detect: createSpeakingDetector(), speaking: false });
+        entries.set(key, { source, analyser, detect: createSpeakingDetector(), speaking: false, level: 0 });
         timer ??= setInterval(read, READ_MS);
         resume();
       } catch (error) {
@@ -67,6 +71,7 @@ export function createMeter(onChange: () => void): Meter {
     },
     remove,
     isSpeaking: (key) => entries.get(key)?.speaking ?? false,
+    level: (key) => entries.get(key)?.level ?? 0,
     resume,
     stop: () => {
       clearInterval(timer);

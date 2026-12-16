@@ -25,17 +25,15 @@ function makeRoom(code: string) {
   };
   const peers: Record<string, string> = {};
   const names: Record<string, unknown> = {};
-  const voices: Record<string, unknown> = {};
   const streamHandlers = new Set<(stream: MediaStream, context: { peerId: string; userId: string }) => void>();
   let finishLeave = () => {};
   const room = {
     peers,
     names,
-    voices,
+    hearMic: (() => false) as (value: unknown, context: { peerId: string }) => unknown,
     validate: (() => false) as (value: unknown) => boolean,
-    validateVoice: (() => false) as (value: unknown) => boolean,
     set: vi.fn(() => Promise.resolve()),
-    setVoice: vi.fn(() => Promise.resolve()),
+    tellMic: vi.fn<(value: unknown, options: { target: string }) => Promise<boolean>>(() => Promise.resolve(true)),
     emit: (event: string, value: unknown = {}) => act(() => handlers[event]?.forEach((handler) => handler(value))),
     emitStream: (stream: MediaStream, peerId: string) =>
       act(() => streamHandlers.forEach((handler) => handler(stream, { peerId, userId: peers[peerId] ?? '' }))),
@@ -53,19 +51,24 @@ function makeRoom(code: string) {
         Object.fromEntries(
           Object.values(peers)
             .filter((userId) => userId !== 'me')
-            .map((userId) => [userId, {}]),
+            .map((userId) => [userId, { peerIds: Object.keys(peers).filter((id) => peers[id] === userId) }]),
         ),
       addStream: vi.fn<(stream: MediaStream, options: { target: string }) => Promise<void>>(() => Promise.resolve()),
       removeStream: vi.fn(),
+      replaceTrack: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
+      ping: vi.fn<(id: string) => Promise<number>>(() => Promise.resolve(30)),
+      makeAction: () => ({
+        request: room.tellMic,
+        onRequest: (handler: typeof room.hearMic) => {
+          room.hearMic = handler;
+          return () => {};
+        },
+      }),
       onPeerStream: (handler: (stream: MediaStream, context: { peerId: string; userId: string }) => void) => {
         streamHandlers.add(handler);
         return () => streamHandlers.delete(handler);
       },
-      makeUserState: (key: string, __: unknown, config: { validate: (value: unknown) => boolean }) => {
-        if (key === 'voice') {
-          room.validateVoice = config.validate;
-          return { get: (id: string) => voices[id] ?? null, set: room.setVoice, onChange: on('voice') };
-        }
+      makeUserState: (_: string, __: unknown, config: { validate: (value: unknown) => boolean }) => {
         room.validate = config.validate;
         return { get: (id: string) => names[id] ?? null, set: room.set, onChange: on('profile') };
       },
@@ -295,19 +298,79 @@ describe('audio', () => {
     expect(session.getStreams()).toEqual([]);
   });
 
-  it('shares and reads the microphone state, and refuses a bad one', async () => {
+  it('tells every tab my microphone state, also my own, again after a failure, and once to late joiners', async () => {
     const session = await start();
-    expect(room().setVoice).toHaveBeenLastCalledWith({ mic: 'off' });
+    const told = () => room().tellMic.mock.calls.map(([value, { target }]) => [(value as { mic: string }).mic, target]);
+    Object.assign(room().peers, { p1: 'sam', 'me-2': 'me' });
+    room().emit('peerJoin', { peerId: 'p1' });
+    expect(told()).toEqual([['off', 'p1'], ['off', 'me-2']]);
+    room().tellMic.mockClear();
+    room().tellMic.mockRejectedValueOnce(new Error('not yet'));
     session.setMic('muted');
-    expect(room().setVoice).toHaveBeenLastCalledWith({ mic: 'muted' });
-    room().peers['p1'] = 'sam';
-    room().voices['sam'] = { mic: 'muted' };
-    room().emit('voice');
-    expect(session.getSnapshot().others).toEqual([{ id: 'sam', name: null, mic: 'muted' }]);
-    expect(room().validateVoice({ mic: 'on' })).toBe(true);
-    for (const bad of [null, {}, { mic: 'loud' }, { mic: 'on', extra: 1 }]) {
-      expect(room().validateVoice(bad)).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(told()).toEqual([['muted', 'p1'], ['muted', 'me-2'], ['muted', 'p1']]);
+    room().tellMic.mockClear();
+    room().peers['p2'] = 'lea';
+    room().emit('peerJoin', { peerId: 'p2' });
+    expect(told()).toEqual([['muted', 'p2']]);
+  });
+
+  it('never shows a person as muted while another of their tabs is live or unknown', async () => {
+    const session = await start();
+    const mic = () => session.getSnapshot().others[0]?.mic;
+    const hear = (peerId: string, value: unknown) => act(() => room().hearMic(value, { peerId }));
+    Object.assign(room().peers, { p1: 'sam', p2: 'sam' });
+    room().emit('userJoin');
+    hear('p1', { mic: 'muted' });
+    expect(mic()).toBeNull();
+    hear('p2', { mic: 'on' });
+    expect(mic()).toBe('on');
+    hear('p1', { mic: 'off' });
+    hear('p1', { mic: 'muted' });
+    expect(mic()).toBe('on');
+    for (const bad of [null, {}, 'on', { mic: 'loud' }, { mic: 'muted', extra: 1 }]) {
+      expect(room().hearMic(bad, { peerId: 'p2' })).toBe(false);
     }
+    expect(mic()).toBe('on');
+    delete room().peers['p2'];
+    room().emit('peerLeave', { peerId: 'p2' });
+    expect(mic()).toBe('muted');
+  });
+
+  it('knows when my own other tab is live', async () => {
+    const session = await start();
+    room().peers['me-2'] = 'me';
+    act(() => room().hearMic({ mic: 'on' }, { peerId: 'me-2' }));
+    expect(session.getSnapshot()).toMatchObject({ openInAnotherTab: true, liveInAnotherTab: true, others: [] });
+  });
+
+  it('replaces the track for everyone who has the stream, and sends it again if that fails', async () => {
+    const session = await start();
+    const { stream, track } = fakeStream();
+    const next = fakeStream().track;
+    Object.assign(room().peers, { p1: 'sam', p2: 'lea', 'me-2': 'me' });
+    session.setStream(stream);
+    const [from, to] = [track, next] as unknown as [MediaStreamTrack, MediaStreamTrack];
+    room().api.replaceTrack.mockRejectedValueOnce(new Error('no'));
+    await session.replaceTrack(from, to);
+    expect(room().api.replaceTrack.mock.calls).toEqual([
+      [from, to, { target: 'p1' }],
+      [from, to, { target: 'p2' }],
+    ]);
+    expect(room().api.removeStream).toHaveBeenCalledExactlyOnceWith(stream, { target: 'p1' });
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(targets()).toEqual(['p1', 'p2', 'p1']);
+  });
+
+  it('measures the connection to others, and calls an unanswered ping weak', async () => {
+    const session = await start();
+    Object.assign(room().peers, { p1: 'sam', 'me-2': 'me' });
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(room().api.ping.mock.calls).toEqual([['p1']]);
+    expect(session.getSnapshot().others[0]?.quality).toBe('good');
+    room().api.ping.mockImplementation(() => new Promise(() => {}));
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(session.getSnapshot().others[0]?.quality).toBe('weak');
   });
 
   it('drops every stream on leave, and sends nothing afterwards', async () => {

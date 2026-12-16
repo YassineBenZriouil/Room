@@ -4,29 +4,94 @@ import { vi } from 'vitest';
 export interface FakeTrack extends EventTarget {
   enabled: boolean;
   readyState: 'live' | 'ended';
+  label: string;
+  getSettings: () => MediaTrackSettings;
   stop: () => void;
 }
 
-export function fakeStream() {
+export function fakeStream(label = '', settings: MediaTrackSettings = {}) {
   const track: FakeTrack = Object.assign(new EventTarget(), {
     enabled: true,
     readyState: 'live' as const,
+    label,
+    getSettings: () => settings,
     stop: () => {
       track.readyState = 'ended';
     },
   });
-  const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
+  let tracks: unknown[] = [track];
+  const stream = {
+    getTracks: () => tracks,
+    getAudioTracks: () => tracks,
+    addTrack: (added: unknown) => {
+      tracks = [...tracks, added];
+    },
+    removeTrack: (removed: unknown) => {
+      tracks = tracks.filter((each) => each !== removed);
+    },
+  } as unknown as MediaStream;
   return { stream, track };
 }
 
 /** Installs a microphone that answers with `open`, and a permission state. */
 export function installMicrophone(open: () => Promise<MediaStream>, permission: PermissionState = 'prompt') {
-  const getUserMedia = vi.fn(open);
+  const getUserMedia = vi.fn<(constraints: MediaStreamConstraints) => Promise<MediaStream>>(open);
   vi.stubGlobal('navigator', Object.create(navigator, {
     mediaDevices: { value: { getUserMedia } },
     permissions: { value: { query: () => Promise.resolve({ state: permission }) } },
   }));
   return getUserMedia;
+}
+
+/** Several microphones and speakers that can be plugged in and out. Permission is given. */
+export function installDevices(names: { microphones: string[]; speakers?: string[] }) {
+  const plugged = { microphones: [...names.microphones], speakers: names.speakers ?? [] };
+  const opened: FakeTrack[] = [];
+  /** Named microphones that exist but cannot start. */
+  const broken = new Set<string>();
+  const getUserMedia = vi.fn(async ({ audio }: { audio: MediaTrackConstraints }) => {
+    const wanted = (audio.deviceId as ConstrainDOMStringParameters | undefined)?.exact as string | undefined;
+    const id = wanted ?? plugged.microphones[0];
+    if (id === undefined) throw new DOMException('', 'NotFoundError');
+    if (!plugged.microphones.includes(id)) throw new DOMException('', 'OverconstrainedError');
+    if (broken.has(id)) throw new DOMException('', 'NotReadableError');
+    const read = (value: unknown) => (typeof value === 'object' && value && 'exact' in value ? value.exact : value) !== false;
+    const { stream, track } = fakeStream(`Label of ${id}`, {
+      deviceId: id,
+      echoCancellation: read(audio.echoCancellation),
+      noiseSuppression: read(audio.noiseSuppression),
+      autoGainControl: read(audio.autoGainControl),
+    });
+    opened.push(track);
+    return stream;
+  });
+  const mediaDevices = Object.assign(new EventTarget(), {
+    getUserMedia,
+    getSupportedConstraints: () => ({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }),
+    enumerateDevices: async () => [
+      ...plugged.microphones.map((id) => ({ kind: 'audioinput', deviceId: id, label: `Label of ${id}` })),
+      ...plugged.speakers.map((id) => ({ kind: 'audiooutput', deviceId: id, label: `Label of ${id}` })),
+    ],
+  });
+  vi.stubGlobal('navigator', Object.create(navigator, {
+    mediaDevices: { value: mediaDevices },
+    permissions: { value: { query: () => Promise.resolve({ state: 'granted' }) } },
+  }));
+  return {
+    opened,
+    broken,
+    getUserMedia,
+    unplug: (id: string) => {
+      plugged.microphones = plugged.microphones.filter((each) => each !== id);
+      plugged.speakers = plugged.speakers.filter((each) => each !== id);
+      for (const track of opened) {
+        if (track.getSettings().deviceId !== id || track.readyState === 'ended') continue;
+        track.readyState = 'ended';
+        track.dispatchEvent(new Event('ended'));
+      }
+      mediaDevices.dispatchEvent(new Event('devicechange'));
+    },
+  };
 }
 
 /** Installs audio processing whose level for each stream is read from `levels`. */

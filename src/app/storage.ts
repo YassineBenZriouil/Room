@@ -1,9 +1,11 @@
+import { readSound, type SoundSettings } from '../audio/settings';
 import type { Mic } from '../net/types';
 import { cleanName } from '../room/name';
 
 const NAME_KEY = 'room.name';
 const INSIDE_KEY = 'room.inside';
 const MIC_KEY = 'room.mic';
+const SOUND_KEY = 'room.sound';
 
 // Storage can be switched off in a browser. The app then works, but forgets.
 function attempt<T>(action: () => T, fallback: T): T {
@@ -31,3 +33,8 @@ export const loadMic = (): Mic => {
   return saved === 'on' || saved === 'muted' ? saved : 'off';
 };
 export const saveMic = (mic: Mic): void => attempt(() => sessionStorage.setItem(MIC_KEY, mic), undefined);
+
+export const loadSound = (): SoundSettings =>
+  readSound(attempt((): unknown => JSON.parse(localStorage.getItem(SOUND_KEY) ?? 'null'), null));
+export const saveSound = (sound: SoundSettings): void =>
+  attempt(() => localStorage.setItem(SOUND_KEY, JSON.stringify(sound)), undefined);

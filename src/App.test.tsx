@@ -1,9 +1,9 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { createController, type Controller } from './app/controller';
-import { fakeStream, installMicrophone } from './audio/fakeMedia';
+import { fakeStream, installDevices, installMicrophone } from './audio/fakeMedia';
 import { createFakeSession, type FakeSession } from './net/fakeSession';
 import { readHash } from './room/code';
 
@@ -85,7 +85,7 @@ describe('screens', () => {
     expect(screen.getByRole('status').textContent).toBe('Connecting');
     update({ status: 'waiting' });
     expect(screen.getByRole('status').textContent).toBe('Waiting for others. Share the link.');
-    update({ status: 'connected', others: [{ id: 'a', name: '<b>Sam</b>', mic: 'muted' }, { id: 'b', name: null, mic: null }] });
+    update({ status: 'connected', others: [{ id: 'a', name: '<b>Sam</b>', mic: 'muted', quality: null }, { id: 'b', name: null, mic: null, quality: null }] });
     expect(screen.getByRole('status').textContent).toBe('Connected');
     const rows = within(screen.getByRole('list', { name: 'People in the room' })).getAllByRole('listitem');
     expect(rows.map((row) => row.textContent)).toEqual([
@@ -98,7 +98,7 @@ describe('screens', () => {
 
   it('shows a blocked person without hiding the others, and the other-tab note', async () => {
     await joinAs('Ana');
-    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', mic: 'on' }], someoneBlocked: true, openInAnotherTab: true });
+    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', mic: 'on', quality: null }], someoneBlocked: true, openInAnotherTab: true });
     expect(screen.getByRole('alert').textContent).toContain('Could not connect directly to someone');
     expect(screen.getByText('Sam')).toBeTruthy();
     expect(screen.getByText('You also have this room open in another tab.')).toBeTruthy();
@@ -192,10 +192,57 @@ describe('screens', () => {
     expect(button('Mute')).toBeTruthy();
   });
 
+  it('keeps sound settings behind one button, and Escape closes them', async () => {
+    const user = await joinAs('Ana');
+    update({ status: 'connected', others: [{ id: 'sam', name: 'Sam', mic: 'on', quality: 'fair' }] });
+    expect(screen.getByText('Fair').textContent).toBe('Connection: Fair');
+    expect(screen.queryByRole('region', { name: 'Sound settings' })).toBeNull();
+    await user.click(button('Sound'));
+    expect(button('Sound').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(/Turn on the microphone to choose a device/)).toBeTruthy();
+    const slider = screen.getByRole('slider', { name: 'Volume of Sam' });
+    fireEvent.change(slider, { target: { value: '30' } });
+    expect(slider.getAttribute('aria-valuetext')).toBe('30%');
+    expect(JSON.parse(localStorage.getItem('room.sound') ?? '')).toMatchObject({ volumes: { sam: 0.3 } });
+    slider.focus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('region', { name: 'Sound settings' })).toBeNull();
+    expect(document.activeElement).toBe(button('Sound'));
+  });
+
+  it('switches processing and says when a headset is gone', async () => {
+    const devices = installDevices({ microphones: ['headset', 'built-in'] });
+    const user = userEvent.setup();
+    open(`#${CODE}`);
+    await user.type(screen.getByLabelText('Your name'), 'Ana{Enter}');
+    update({ status: 'waiting' });
+    await user.click(button('Sound'));
+    const noise = screen.getByRole('switch', { name: 'Noise suppression' });
+    expect(noise.getAttribute('aria-checked')).toBe('true');
+    await user.click(noise);
+    expect(noise.getAttribute('aria-checked')).toBe('false');
+    expect(devices.opened.at(-1)?.getSettings().noiseSuppression).toBe(false);
+    await act(async () => devices.unplug('headset'));
+    expect(
+      await screen.findByText('Label of headset is not connected. Now using Label of built-in.'),
+    ).toBeTruthy();
+    expect(screen.getByLabelText<HTMLSelectElement>('Microphone').value).toBe('built-in');
+    await user.click(button('OK'));
+    expect(screen.queryByText(/is not connected/)).toBeNull();
+    expect(document.activeElement).toBe(button('Sound'));
+  });
+
+  it('never shows me as muted while my other tab is live', async () => {
+    await joinAs('Ana');
+    update({ status: 'waiting', openInAnotherTab: true, liveInAnotherTab: true });
+    expect(screen.getByText('On in another tab')).toBeTruthy();
+    expect(screen.getByText(/others can hear you there/)).toBeTruthy();
+  });
+
   it('offers a click when the browser blocks sound', async () => {
     const user = await joinAs('Ana');
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));
-    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', mic: 'on' }] });
+    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', mic: 'on', quality: null }] });
     await act(async () => session().receive([{ peerId: 'p1', personId: 'a', stream: fakeStream().stream }]));
     await user.click(button('Tap to hear the call'));
     expect(screen.queryByRole('button', { name: 'Tap to hear the call' })).toBeNull();

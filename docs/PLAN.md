@@ -7,7 +7,7 @@ Open a link and you are in an audio call with 2 to 4 people, with small games to
 |---|---|---|
 | 1 | Open a link and see who is there | Done |
 | 2 | Audio call | Done |
-| 3 | Call quality and devices | Not started |
+| 3 | Call quality and devices | Built; 15-minute call and real headset not tested yet |
 | 4 | Connection resilience | Not started |
 | 5 | Game framework and Connect 4 | Not started |
 | 6 | Draw and guess | Not started |
@@ -67,7 +67,10 @@ Checked against the shipped types and code of `trystero`, `@trystero-p2p/nostr` 
 - `addStream` without a target also sends to my own other tabs, so always pass `{target: peerId}`. `onPeerStream` gives the `peerId` and `userId`.
 - Two people who both send at the moment they meet connect without trouble: Trystero handles the colliding offers.
 - Chromium lets a refreshed page open the microphone again without asking only if the permission was saved. Otherwise the person comes back as a listener, with "Turn on microphone".
-- The microphone state is shared per person, but sound is sent per tab. With the same room open in two tabs, others hear both microphones and see the state of the tab that changed last.
+- Sound is sent per tab, so the microphone state is too (changed in phase 3). Each tab tells every connected tab its own state with a `makeAction` request, and the answer confirms it arrived. `makeUserState` is not used for this: it holds one value per person, so a muted tab could hide a live one. A person counts as muted only when every tab has reported and none is on. My own row says "On in another tab" when that is so.
+- `replaceTrack` needs no new offer and no new stream on the other side (checked in phase 3). Keep one outgoing stream for the whole call and swap the track inside it too, because `addStream` for a late joiner reads its tracks.
+- `ping(id)` takes a `peerId` or `userId` and has no time limit, so `src/net` adds one.
+- While a microphone is open, Chromium quietly ignores some changes to echo cancellation, noise suppression or gain for that same microphone. Stop the track first, then open it again.
 
 **Connection state**
 - There is no single status to read. `room.ready` means only that the local identity is ready. `src/net` works the state out from `getRelaySockets()`, the list of peers and `room.onError`.
@@ -121,7 +124,7 @@ Connection states, always shown as text:
 - "Join with microphone" and "Join without microphone". The browser asks for permission only after a click. Denied, missing and busy microphones each get a clear message, and the person can still listen.
 - Send with `room.addStream(stream)` to people already there, and with `{target: peerId}` on each `onPeerJoin`. Receive with `room.onPeerStream`. Streams are kept per `peerId`.
 - Audio from my own other tab is never sent or played, to avoid echo.
-- Mute by turning the track off (`track.enabled = false`), shared through `makeUserState` so everyone sees an icon and the word "Muted".
+- Mute by turning the track off (`track.enabled = false`), shared with everyone (per tab since phase 3) so they see an icon and the word "Muted".
 - Speaking indicator from a local volume meter: a thicker outline and an icon, not a colour.
 - "Tap to hear the call" if the browser blocks automatic playback.
 - On leave, stop the microphone tracks so the browser's recording light goes off.
@@ -148,9 +151,9 @@ Connection states, always shown as text:
 **Tests:** device choice and fallback; mute kept after a switch; quality levels from sample numbers; settings saved and restored.
 
 **Done when**
-- [ ] Switching microphones mid-call does not disconnect anyone.
-- [ ] Unplugging a headset keeps the call going or explains what to do.
-- [ ] Four people can talk for 15 minutes without a drop on a normal home network.
+- [x] Switching microphones mid-call does not disconnect anyone. (Checked with Chromium's fake microphones through the real relays.)
+- [ ] Unplugging a headset keeps the call going or explains what to do. (Works when simulated in a headless browser, for one of several microphones and for the only one. Still to try with a real headset.)
+- [ ] Four people can talk for 15 minutes without a drop on a normal home network. (Only 2 minutes were run, with four headless browsers on one computer: no drops and no lost packets.)
 
 **Try it:** switch between the laptop microphone and a headset during a call, and change one person's volume.
 

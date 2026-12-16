@@ -1,8 +1,11 @@
-// Plays what other people send: one audio element per stream, so each can later have its own
-// volume and speaker.
+// Plays what other people send: one audio element per stream, so each has its own volume.
+import { canChooseSpeaker, SYSTEM_DEFAULT } from './devices';
 
 export interface Playback {
-  play: (key: string, stream: MediaStream) => void;
+  play: (key: string, stream: MediaStream, volume: number) => void;
+  setVolume: (key: string, volume: number) => void;
+  /** For everyone, also people who join later. Rejects if the browser refuses it. */
+  setSpeaker: (id: string) => Promise<void>;
   remove: (key: string) => void;
   /** The browser refused to start the sound without a click. */
   isBlocked: () => boolean;
@@ -14,6 +17,12 @@ export interface Playback {
 export function createPlayback(onChange: () => void): Playback {
   const elements = new Map<string, HTMLAudioElement>();
   const blocked = new Set<string>();
+  let speaker = SYSTEM_DEFAULT;
+
+  const route = async (element: HTMLAudioElement) => {
+    const sinkId = speaker === SYSTEM_DEFAULT ? '' : speaker;
+    if (canChooseSpeaker() && element.sinkId !== sinkId) await element.setSinkId(sinkId);
+  };
 
   const start = (key: string, element: HTMLAudioElement) => {
     element.play().then(
@@ -40,12 +49,23 @@ export function createPlayback(onChange: () => void): Playback {
   };
 
   return {
-    play: (key, stream) => {
+    play: (key, stream, volume) => {
       remove(key);
       const element = new Audio();
       element.srcObject = stream;
+      element.volume = volume;
+      // A refused speaker leaves the system default, which is better than no sound.
+      route(element).catch(() => {});
       elements.set(key, element);
       start(key, element);
+    },
+    setVolume: (key, volume) => {
+      const element = elements.get(key);
+      if (element) element.volume = volume;
+    },
+    setSpeaker: async (id) => {
+      speaker = id;
+      await Promise.all([...elements.values()].map(route));
     },
     remove,
     isBlocked: () => blocked.size > 0,

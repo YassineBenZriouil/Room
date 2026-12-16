@@ -27,3 +27,11 @@ export function createSpeakingDetector(): (level: number, now: number) => boolea
     return speaking;
   };
 }
+
+const QUIETEST_DB = -60;
+
+/** Loudness as 0 to 1 the way it sounds, for a level bar. */
+export function loudness(level: number): number {
+  if (level <= 0) return 0;
+  return Math.min(1, Math.max(0, 1 - (20 * Math.log10(level)) / QUIETEST_DB));
+}

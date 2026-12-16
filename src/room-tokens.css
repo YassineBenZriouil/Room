@@ -8,4 +8,10 @@
   --room-copy-button-width: 104px;
   --room-mic-button-width: 92px;
   --room-speaking-outline: 3px;
+  --room-switch-width: 40px;
+  --room-switch-height: 24px;
+  --room-switch-knob: 16px;
+  --room-slider-track: 4px;
+  --room-slider-knob: 18px;
+  --room-level-height: 8px;
 }

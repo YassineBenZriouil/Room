@@ -3,7 +3,7 @@
 import { startCall, type Call, type StartCall } from '../audio/call';
 import type { Connect, Mic, RoomSession } from '../net/types';
 import { createRoomCode, readHash } from '../room/code';
-import { loadInside, loadMic, loadName, saveInside, saveMic, saveName } from './storage';
+import { loadInside, loadMic, loadName, loadSound, saveInside, saveMic, saveName, saveSound } from './storage';
 
 export type View =
   | { screen: 'start' }
@@ -56,7 +56,8 @@ export function createController(
     }
     joinedHere.add(code);
     const session = connect({ code, name });
-    show({ screen: 'room', code, session, call: openCall(session, { choice, mayAsk, onChoice: saveMic }) });
+    const call = openCall(session, { choice, mayAsk, onChoice: saveMic, sound: loadSound(), onSound: saveSound });
+    show({ screen: 'room', code, session, call });
   };
 
   const followHash = () => {

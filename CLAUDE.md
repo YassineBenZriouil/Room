@@ -6,8 +6,8 @@ Room: open a link and talk, for 2 to 4 people. Small games come in later phases.
 
 ## Layout
 
-- `src/net/`: everything about the network. `types.ts` (the `RoomSession` interface), `status.ts` (the state table as one pure function), `trysteroSession.ts` (the real one), `fakeSession.ts` (for tests), `index.ts` (the way in).
-- `src/audio/`: the call, outside React and with no Trystero. `call.ts` joins the parts and talks to the session, `microphone.ts` (permission and errors), `speaking.ts` (pure threshold and hold), `meter.ts` (levels), `playback.ts` (one audio element per `peerId`), `fakeMedia.ts` (for tests).
+- `src/net/`: everything about the network. `types.ts` (the `RoomSession` interface), `status.ts` (the state table as one pure function), `mic.ts` (one microphone state for a person with several tabs) and `quality.ts` (good, fair or weak), both pure, `trysteroSession.ts` (the real one), `fakeSession.ts` (for tests), `index.ts` (the way in).
+- `src/audio/`: the call, outside React and with no Trystero. `call.ts` joins the parts, talks to the session and is the only owner of the microphone stream, `microphone.ts` (the only `getUserMedia` call, permission and errors), `devices.ts` (lists and browser support), `settings.ts` (saved sound choices, pure), `speaking.ts` (pure threshold and hold), `meter.ts` (levels), `playback.ts` (one audio element per `peerId`), `fakeMedia.ts` (for tests).
 - `src/app/`: `controller.ts` decides the screen and owns the one open session and its call, outside React. `storage.ts` wraps browser storage.
 - `src/room/`: pure rules for room codes and names.
 - `src/components/`, `src/App.tsx`: the screens. React reads sessions through `useSyncExternalStore`.
@@ -32,5 +32,5 @@ To try it, use two browser profiles or a private window on `localhost`: tabs of 
 - TypeScript only. Plain English, sentence case, no emoji.
 - YBZ Design System: black, white and greys; `#ff3b30` only for errors; no shadows, gradients or entrance animations; left-aligned text; every value from a token. Check dark and light, at 360px and on desktop.
 - The credit links to https://ybz.vercel.app. The UI never links a repository.
-- Browser checks are headless: never show a window or take focus. Playwright is not a dependency; run it from outside the repo. Stop only the processes you started, by their id. For audio, use Chromium's fake microphone flags and `--mute-audio`, never the real microphone or speakers.
+- Browser checks are headless: never show a window or take focus. Playwright is not a dependency; run it from outside the repo. Stop only the processes you started, by their id. For audio, use Chromium's fake microphone flags and `--mute-audio`, never the real microphone or speakers. Launch with `channel: 'chromium'`: the default headless shell gives new device ids on every page load, so saved devices look unplugged.
 - Creating a repository, deploying or adding a paid service needs the user's approval.

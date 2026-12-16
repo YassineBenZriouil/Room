@@ -34,7 +34,7 @@ export default function CopyLink({ quiet = false, children }: { quiet?: boolean;
 
   return (
     <>
-      <div className="actions">
+      <div className="actions actions-call">
         <button
           type="button"
           className={`btn btn-copy ${quiet ? 'btn-ghost' : 'btn-primary'}`}

@@ -1,9 +1,12 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import type { Call } from '../audio/call';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { Call, Notice } from '../audio/call';
 import type { MicProblem } from '../audio/microphone';
-import { MAX_PEOPLE, type Mic, type RoomSession, type RoomSnapshot, type UnavailableReason } from '../net';
+import type { ProcessingKey } from '../audio/settings';
+import { MAX_PEOPLE, type Mic, type Quality, type RoomSession, type RoomSnapshot, type UnavailableReason } from '../net';
 import CopyLink from './CopyLink';
 import Icon, { type IconName } from './Icon';
+import QualityBars from './QualityBars';
+import SoundPanel from './SoundPanel';
 
 interface Props {
   session: RoomSession;
@@ -30,16 +33,46 @@ const MIC_PROBLEM: Record<MicProblem, string> = {
   other: 'The microphone could not be opened. Try again.',
 };
 
-const VOICE: Record<Mic | 'speaking' | 'unknown', { icon: IconName; text: string }> = {
+const REFUSED: Record<ProcessingKey, string> = {
+  echoCancellation: 'This microphone does not allow changing echo cancellation.',
+  noiseSuppression: 'This microphone does not allow changing noise suppression.',
+  autoGainControl: 'This microphone does not allow changing automatic gain.',
+};
+
+function noticeText(notice: Notice): string {
+  switch (notice.kind) {
+    case 'micMoved':
+      return `${notice.from ?? 'Your usual microphone'} is not connected. Now using ${notice.to || 'another microphone'}.`;
+    case 'micRefused':
+      return `${notice.name || 'That microphone'} could not start. Your microphone has not changed.`;
+    case 'processingRefused':
+      return REFUSED[notice.key];
+    case 'speakerMoved':
+      return `${notice.from ?? 'Your usual speaker'} is not connected. The sound now uses the system default.`;
+    case 'speakerRefused':
+      return `${notice.name || 'That speaker'} could not be used. Your speaker has not changed.`;
+  }
+}
+
+type Voice = Mic | 'speaking' | 'unknown' | 'elsewhere';
+
+const VOICE: Record<Voice, { icon: IconName; text: string }> = {
   speaking: { icon: 'speaking', text: 'Speaking' },
   on: { icon: 'mic', text: 'Microphone on' },
   muted: { icon: 'micOff', text: 'Muted' },
   off: { icon: 'listening', text: 'Listening' },
   unknown: { icon: 'dashed', text: 'Connecting' },
+  elsewhere: { icon: 'mic', text: 'On in another tab' },
 };
 
-function PersonRow({ name, mic, speaking, you }: { name: string; mic: Mic | null; speaking: boolean; you?: boolean }) {
-  const state = speaking && mic === 'on' ? 'speaking' : (mic ?? 'unknown');
+interface RowProps {
+  name: string;
+  state: Voice;
+  quality?: Quality | null;
+  you?: boolean;
+}
+
+function PersonRow({ name, state, quality, you }: RowProps) {
   return (
     <li>
       <span className="voice" data-speaking={state === 'speaking'}>
@@ -51,6 +84,7 @@ function PersonRow({ name, mic, speaking, you }: { name: string; mic: Mic | null
         </span>
         <span className="voice-text">{VOICE[state].text}</span>
       </span>
+      {quality && <QualityBars quality={quality} />}
       {you && <span className="badge">You</span>}
     </li>
   );
@@ -93,6 +127,8 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
   const title = ending?.title ?? 'Your room';
   const heading = useRef<HTMLHeadingElement>(null);
   const shownTitle = useRef(title);
+  const [soundOpen, setSoundOpen] = useState(false);
+  const soundButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (shownTitle.current === title) return;
@@ -149,6 +185,25 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
             </p>
           )}
 
+          <div className="live" aria-live="polite">
+            {audio.notices.length > 0 && (
+              <div className="notice notice-quiet">
+                <Icon name="alert" />
+                <span>{audio.notices.map(noticeText).join(' ')}</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    call.dismissNotices();
+                    soundButton.current?.focus();
+                  }}
+                >
+                  OK
+                </button>
+              </div>
+            )}
+          </div>
+
           {audio.soundBlocked && (
             <div className="actions">
               <button type="button" className="btn btn-primary" onClick={call.hear}>
@@ -165,19 +220,31 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
               </span>
             </div>
             <ul className="people" aria-label="People in the room">
-              <PersonRow name={room.selfName} mic={audio.mic} speaking={audio.selfSpeaking} you />
+              <PersonRow
+                name={room.selfName}
+                state={
+                  audio.selfSpeaking ? 'speaking' : audio.mic !== 'on' && room.liveInAnotherTab ? 'elsewhere' : audio.mic
+                }
+                you
+              />
               {room.others.map((person) => (
                 <PersonRow
                   key={person.id}
                   name={person.name ?? 'Someone without a name'}
-                  mic={person.mic}
-                  speaking={audio.speaking.includes(person.id)}
+                  // What is heard counts for more than what was told, so nobody who is heard looks muted.
+                  state={audio.speaking.includes(person.id) ? 'speaking' : (person.mic ?? 'unknown')}
+                  quality={person.quality}
                 />
               ))}
             </ul>
           </div>
 
-          {room.openInAnotherTab && <p className="note">You also have this room open in another tab.</p>}
+          {room.openInAnotherTab && (
+            <p className="note">
+              You also have this room open in another tab.
+              {room.liveInAnotherTab && ' Its microphone is on, so others can hear you there.'}
+            </p>
+          )}
 
           <CopyLink quiet={audio.soundBlocked}>
             {/* One button for every state, so it keeps the focus when its label changes. */}
@@ -191,10 +258,33 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
                 ? 'Allow the microphone'
                 : { on: 'Mute', muted: 'Unmute', off: 'Turn on microphone' }[audio.mic]}
             </button>
+            <button
+              ref={soundButton}
+              type="button"
+              className="btn btn-ghost"
+              aria-expanded={soundOpen}
+              aria-controls={soundOpen ? 'sound' : undefined}
+              onClick={() => setSoundOpen(!soundOpen)}
+            >
+              Sound
+            </button>
             <button type="button" className="btn btn-ghost" onClick={onLeave}>
               Leave
             </button>
           </CopyLink>
+
+          {soundOpen && (
+            <SoundPanel
+              id="sound"
+              call={call}
+              audio={audio}
+              others={room.others}
+              onClose={() => {
+                setSoundOpen(false);
+                soundButton.current?.focus();
+              }}
+            />
+          )}
         </>
       )}
     </section>

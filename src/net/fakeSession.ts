@@ -7,6 +7,7 @@ export interface FakeSession extends RoomSession {
   update: (change: Partial<RoomSnapshot>) => void;
   /** What I am sending and telling others. */
   readonly sent: () => { stream: MediaStream | null; mic: Mic };
+  readonly replaced: () => readonly [MediaStreamTrack, MediaStreamTrack][];
   receive: (streams: readonly RemoteStream[]) => void;
 }
 
@@ -15,6 +16,7 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
   let leaves = 0;
   let stream: MediaStream | null = null;
   let mic: Mic = 'off';
+  const replaced: [MediaStreamTrack, MediaStreamTrack][] = [];
   let streams: readonly RemoteStream[] = [];
   let snapshot: RoomSnapshot = {
     status: 'joining',
@@ -23,6 +25,7 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
     others: [],
     someoneBlocked: false,
     openInAnotherTab: false,
+    liveInAnotherTab: false,
   };
 
   const update = (change: Partial<RoomSnapshot>) => {
@@ -35,6 +38,7 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
     leaveCalls: () => leaves,
     update,
     sent: () => ({ stream, mic }),
+    replaced: () => replaced,
     receive: (next) => {
       streams = next;
       update({});
@@ -48,6 +52,10 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
     setStream: (next) => {
       stream = next;
     },
+    replaceTrack: (oldTrack, newTrack) => {
+      replaced.push([oldTrack, newTrack]);
+      return Promise.resolve();
+    },
     setMic: (next) => {
       mic = next;
     },
@@ -55,7 +63,7 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
     leave: () => {
       leaves += 1;
       streams = [];
-      update({ status: 'left', reason: null, others: [], someoneBlocked: false, openInAnotherTab: false });
+      update({ status: 'left', reason: null, others: [], someoneBlocked: false, openInAnotherTab: false, liveInAnotherTab: false });
       return Promise.resolve();
     },
   };

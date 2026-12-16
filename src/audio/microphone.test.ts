@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeStream, installMicrophone } from './fakeMedia';
 import { isMicrophoneAllowed, micProblem, openMicrophone } from './microphone';
+import { DEFAULT_SOUND } from './settings';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -24,8 +25,28 @@ describe('the microphone', () => {
   });
 
   it('is unsupported where the browser has no media devices', async () => {
-    expect(await openMicrophone().catch(micProblem)).toBe('unsupported');
+    expect(await openMicrophone({ deviceId: null, processing: DEFAULT_SOUND.processing, orAnother: true }).catch(micProblem)).toBe('unsupported');
     expect(await isMicrophoneAllowed()).toBe(false);
+  });
+
+  it('uses another microphone only when it may', async () => {
+    const { stream } = fakeStream();
+    const { processing } = DEFAULT_SOUND;
+    const gone = Object.assign(new Error(), { name: 'OverconstrainedError' });
+    const open = vi.fn<() => Promise<MediaStream>>().mockRejectedValue(gone);
+    const getUserMedia = installMicrophone(open);
+    expect(await openMicrophone({ deviceId: 'usb', processing, orAnother: false }).catch(micProblem)).toBe('missing');
+    expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({ audio: { deviceId: { exact: 'usb' }, ...processing } });
+    open.mockRejectedValueOnce(gone).mockResolvedValueOnce(stream);
+    expect(await openMicrophone({ deviceId: 'usb', processing, orAnother: true })).toBe(stream);
+    expect(getUserMedia).toHaveBeenLastCalledWith({ audio: processing });
+  });
+
+  it('asks only once when the person refuses', async () => {
+    const getUserMedia = installMicrophone(() => Promise.reject(new DOMException('', 'NotAllowedError')));
+    const wish = { deviceId: 'usb', processing: DEFAULT_SOUND.processing, orAnother: true };
+    expect(await openMicrophone(wish).catch(micProblem)).toBe('denied');
+    expect(getUserMedia).toHaveBeenCalledOnce();
   });
 
   it('knows when the browser will not ask', async () => {

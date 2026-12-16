@@ -28,6 +28,7 @@ const PATHS = {
       <rect x="16" y="14" width="4" height="6" rx="1.5" />
     </>
   ),
+  chevron: <path d="m7 10 5 5 5-5" />,
   alert: (
     <>
       <circle cx="12" cy="12" r="9" />

@@ -1,5 +1,7 @@
 // Asking for the microphone, and turning the browser's errors into something the app can explain.
 
+import type { Processing } from './settings';
+
 export type MicProblem = 'denied' | 'missing' | 'busy' | 'unsupported' | 'lost' | 'other';
 
 export function micProblem(error: unknown): MicProblem {
@@ -21,13 +23,27 @@ export function micProblem(error: unknown): MicProblem {
   }
 }
 
+export interface MicWish {
+  /** Null for the browser's own choice. */
+  deviceId: string | null;
+  processing: Processing;
+  /** Use any other microphone when this one is not there. */
+  orAnother: boolean;
+}
+
 /** Call this straight from a click: some browsers refuse to ask for permission otherwise. */
-export function openMicrophone(): Promise<MediaStream> {
+export async function openMicrophone({ deviceId, processing, orAnother }: MicWish): Promise<MediaStream> {
   // Missing on plain HTTP addresses and in some in-app browsers.
   if (!navigator.mediaDevices?.getUserMedia) {
-    return Promise.reject(new DOMException('No microphone support', 'NotSupportedError'));
+    throw new DOMException('No microphone support', 'NotSupportedError');
   }
-  return navigator.mediaDevices.getUserMedia({ audio: true });
+  if (deviceId === null) return navigator.mediaDevices.getUserMedia({ audio: { ...processing } });
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: { ...processing, deviceId: { exact: deviceId } } });
+  } catch (error) {
+    if (!orAnother || micProblem(error) !== 'missing') throw error;
+    return navigator.mediaDevices.getUserMedia({ audio: { ...processing } });
+  }
 }
 
 /** True when the microphone can be opened without the browser asking, for example after a refresh. */
