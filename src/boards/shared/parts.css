@@ -1,0 +1,212 @@
+/* What the draw and quiz boards share. Values read YBZ tokens, or the boards' own --play-*. */
+
+.play {
+  --play-gap: var(--ybz-space-4);
+  --play-bar-height: var(--ybz-space-1);
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--play-gap);
+  width: 100%;
+  min-width: 0;
+  max-width: var(--ybz-size-panel-wide);
+}
+
+.play ul,
+.play ol,
+.play p,
+.play h2,
+.play h3 {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.play-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.play-icon {
+  flex: none;
+  width: var(--ybz-size-icon-md);
+  height: var(--ybz-size-icon-md);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Where the game is, and the time left */
+
+.play-progress {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  row-gap: var(--ybz-space-2);
+}
+
+.play-time {
+  color: var(--ybz-color-text-primary);
+  font-size: var(--ybz-type-title-size);
+  font-weight: var(--ybz-type-title-weight);
+  font-variant-numeric: tabular-nums;
+}
+
+.play-bar {
+  grid-column: 1 / -1;
+  height: var(--play-bar-height);
+  overflow: hidden;
+  background: var(--ybz-color-border-default);
+  border-radius: var(--ybz-radius-pill);
+}
+
+.play-bar div {
+  height: 100%;
+  background: var(--ybz-progress-fill);
+  transform-origin: left;
+}
+
+/* What is happening now */
+
+.play-status {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ybz-space-1);
+}
+
+.play-title {
+  font-size: var(--ybz-type-display-size-mobile);
+  font-weight: var(--ybz-type-display-weight);
+  letter-spacing: var(--ybz-type-display-tracking);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* It takes the focus only when the control that had it is gone. */
+.play-title:focus {
+  outline: none;
+}
+
+.play-detail {
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-value-size);
+  overflow-wrap: anywhere;
+}
+
+/* Scores */
+
+.play-scores {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ybz-space-2);
+}
+
+.play-scores li {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ybz-space-2);
+  min-width: 0;
+  padding: var(--ybz-space-3);
+  background: var(--ybz-card-bg);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-card-border);
+  border-radius: var(--ybz-radius-control);
+}
+
+.play-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.play-name {
+  font-size: var(--ybz-type-value-size);
+  font-weight: var(--ybz-type-title-weight);
+  letter-spacing: var(--ybz-type-title-tracking);
+  overflow-wrap: anywhere;
+}
+
+.play-note {
+  display: flex;
+  align-items: center;
+  gap: var(--ybz-space-1);
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-caption-size);
+}
+
+.play-note .play-icon {
+  width: var(--ybz-size-icon-sm);
+  height: var(--ybz-size-icon-sm);
+}
+
+.play-score {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: var(--ybz-space-1);
+  font-size: var(--ybz-type-title-size);
+  font-weight: var(--ybz-type-display-weight);
+  font-variant-numeric: tabular-nums;
+}
+
+.play-gain {
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-caption-size);
+  font-weight: var(--ybz-font-weight-medium);
+}
+
+.play-scores [data-left='true'] .play-name,
+.play-scores [data-left='true'] .play-score {
+  color: var(--ybz-color-text-muted);
+  font-weight: var(--ybz-font-weight-regular);
+}
+
+/* Final result */
+
+.play-ranking {
+  border-top: var(--ybz-border-width-hairline) solid var(--ybz-color-border-input);
+}
+
+.play-ranking li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ybz-space-4);
+  min-height: calc(var(--ybz-size-touch-target) + var(--ybz-space-5));
+  padding: var(--ybz-space-2) 0;
+  border-bottom: var(--ybz-border-width-hairline) solid var(--ybz-divider-color);
+}
+
+.play-place {
+  flex: none;
+  min-width: var(--ybz-space-4);
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-value-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.play-ranking .play-name {
+  font-size: var(--ybz-type-title-size);
+  font-weight: var(--ybz-font-weight-regular);
+}
+
+.play-ranking .play-score {
+  font-size: var(--ybz-type-display-size);
+  font-weight: var(--ybz-font-weight-regular);
+  letter-spacing: var(--ybz-type-display-tracking);
+}
+
+.play-ranking [data-won='true'] .play-name,
+.play-ranking [data-won='true'] .play-score {
+  font-weight: var(--ybz-type-display-weight);
+}

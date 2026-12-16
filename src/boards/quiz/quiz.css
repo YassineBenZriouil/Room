@@ -1,0 +1,122 @@
+/* Quick quiz. Values read YBZ tokens, or the board's own --quiz-*. */
+
+.quiz {
+  --quiz-row-height: 56px;
+  --quiz-key-size: 24px;
+}
+
+/* On a phone many questions take two lines. Keeping room for both holds the answers in place. */
+@media (max-width: 767px) {
+  .quiz-question {
+    min-height: calc(2 * 1.25em);
+  }
+}
+
+.quiz-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ybz-space-2);
+}
+
+.quiz-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ybz-space-3);
+  width: 100%;
+  min-height: var(--quiz-row-height);
+  padding: var(--ybz-space-2) var(--ybz-space-3);
+  background: var(--ybz-card-bg);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-input);
+  border-radius: var(--ybz-radius-control);
+  color: var(--ybz-color-text-primary);
+  font-size: var(--ybz-type-title-size);
+  text-align: left;
+}
+
+button.quiz-row {
+  cursor: pointer;
+  transition: border-color var(--ybz-motion-duration-hover) var(--ybz-motion-easing-standard);
+}
+
+button.quiz-row:focus-visible {
+  border-radius: var(--ybz-radius-control);
+}
+
+button.quiz-row:hover {
+  border-color: var(--ybz-color-text-primary);
+}
+
+button.quiz-row:active {
+  background: var(--ybz-color-state-active);
+}
+
+button.quiz-row[aria-disabled='true'] {
+  background: var(--ybz-card-bg);
+  border-color: var(--ybz-color-border-input);
+  cursor: default;
+}
+
+.quiz-key {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--quiz-key-size);
+  height: var(--quiz-key-size);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-input);
+  border-radius: var(--ybz-radius-chip);
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-caption-size);
+  font-weight: var(--ybz-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.quiz-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quiz-option {
+  font-weight: var(--ybz-font-weight-medium);
+  line-height: 1.35;
+}
+
+.quiz-pickers {
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-body-size);
+}
+
+.quiz-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ybz-space-1);
+  font-size: var(--ybz-type-body-size);
+  font-weight: var(--ybz-font-weight-medium);
+}
+
+/* The sealed choice: a thicker edge, a lock and words. The outline moves nothing. */
+button.quiz-row[data-mine='true'] {
+  border-color: var(--ybz-color-text-primary);
+}
+
+.quiz-row[data-mine='true']:not(:focus-visible) {
+  outline: var(--ybz-border-width-hairline) solid var(--ybz-color-text-primary);
+}
+
+/* The right answer: filled, with a tick and words. */
+.quiz-row[data-right='true'],
+button.quiz-row[data-right='true'] {
+  background: var(--ybz-color-action-bg);
+  border-color: var(--ybz-color-action-bg);
+  color: var(--ybz-color-action-text);
+}
+
+.quiz-row[data-right='true'] :is(.quiz-key, .quiz-pickers) {
+  border-color: currentColor;
+  color: inherit;
+}

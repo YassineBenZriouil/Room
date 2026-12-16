@@ -1,0 +1,307 @@
+/* Draw and guess. Values read YBZ tokens, or the board's own --draw-*. */
+
+.draw {
+  /* Never change this: the drawing is stored as shares of the paper. */
+  --draw-ratio: 4 / 3;
+  --draw-letter-max: 32px;
+  --draw-dot-thin: 4px;
+  --draw-dot-medium: 8px;
+  --draw-dot-thick: 14px;
+}
+
+/* The word, one line for each letter */
+
+.draw-word {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ybz-space-1);
+  min-height: var(--ybz-space-8);
+}
+
+.play .draw-word {
+  margin-top: var(--ybz-space-1);
+}
+
+.draw-letter {
+  flex: 0 1 var(--draw-letter-max);
+  min-width: 0;
+  height: var(--ybz-space-8);
+  border-bottom: var(--ybz-border-width-focus) solid var(--ybz-color-text-primary);
+  font-size: var(--ybz-type-heading-size);
+  font-weight: var(--ybz-type-heading-weight);
+  line-height: var(--ybz-space-7);
+  text-align: center;
+}
+
+.draw-letter[data-known='false'] {
+  flex-basis: var(--ybz-space-5);
+  border-bottom-color: var(--ybz-color-text-muted);
+}
+
+.draw-length {
+  margin-left: var(--ybz-space-2);
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-value-size);
+  line-height: 1;
+}
+
+/* The paper */
+
+.draw-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ybz-space-2);
+}
+
+.draw-sheet > [role='status']:empty {
+  margin-top: calc(-1 * var(--ybz-space-2));
+}
+
+.draw-paper {
+  display: block;
+  width: 100%;
+  aspect-ratio: var(--draw-ratio);
+  background: var(--ybz-color-bg-recessed);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-input);
+  border-radius: var(--ybz-radius-control);
+  /* The ink. */
+  color: var(--ybz-color-text-primary);
+}
+
+.draw-paper[data-drawing='true'] {
+  border-color: var(--ybz-color-text-primary);
+  cursor: crosshair;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.draw-before {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ybz-space-4);
+  color: var(--ybz-color-icon-inactive);
+}
+
+/* Takes the same room as the paper, so that the page does not jump when the drawing starts. */
+.draw-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ybz-space-2);
+  aspect-ratio: var(--draw-ratio);
+}
+
+.draw-choices button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ybz-space-3);
+  min-height: var(--ybz-size-touch-target);
+  padding: 0 var(--ybz-space-4);
+  background: var(--ybz-card-bg);
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-input);
+  border-radius: var(--ybz-radius-control);
+  color: var(--ybz-color-text-primary);
+  font-size: var(--ybz-type-display-size-mobile);
+  font-weight: var(--ybz-type-display-weight);
+  letter-spacing: var(--ybz-type-display-tracking);
+  cursor: pointer;
+  transition: border-color var(--ybz-motion-duration-hover) var(--ybz-motion-easing-standard);
+}
+
+.draw-choices button:hover {
+  border-color: var(--ybz-color-text-primary);
+}
+
+.draw-choices button:focus-visible {
+  border-radius: var(--ybz-radius-control);
+}
+
+.draw-choices button:active {
+  background: var(--ybz-color-state-active);
+}
+
+.draw-choices button[aria-disabled='true'] {
+  opacity: var(--ybz-state-opacity-disabled);
+  cursor: default;
+}
+
+.draw-choices button [aria-hidden] {
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-body-size);
+  font-weight: var(--ybz-font-weight-regular);
+  letter-spacing: var(--ybz-tracking-normal);
+}
+
+/* Tools */
+
+.draw-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--ybz-space-2);
+}
+
+.draw-sizes {
+  display: flex;
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-input);
+  border-radius: var(--ybz-radius-control);
+}
+
+.draw-sizes label,
+.draw-tool {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ybz-size-touch-target);
+  height: var(--ybz-size-touch-target);
+  padding: 0;
+  border-radius: var(--ybz-radius-control);
+  color: var(--ybz-color-text-muted);
+  cursor: pointer;
+  transition: color var(--ybz-motion-duration-hover) var(--ybz-motion-easing-standard);
+}
+
+.draw-tool {
+  background: transparent;
+  border: var(--ybz-border-width-hairline) solid var(--ybz-color-border-input);
+}
+
+.draw-sizes label:hover,
+.draw-tool:hover {
+  color: var(--ybz-color-text-primary);
+}
+
+/* The chosen size and the eraser in use are filled, not only brighter. */
+.draw-sizes label:has(:checked),
+.draw-tool[aria-pressed='true'] {
+  background: var(--ybz-color-action-bg);
+  color: var(--ybz-color-action-text);
+}
+
+.draw-sizes label:has(:focus-visible) {
+  outline: var(--ybz-focus-width) solid var(--ybz-focus-color);
+  outline-offset: var(--ybz-focus-offset);
+}
+
+.draw-tool:focus-visible {
+  border-radius: var(--ybz-radius-control);
+}
+
+.draw-tool[aria-disabled='true'] {
+  color: var(--ybz-color-text-disabled);
+  cursor: default;
+}
+
+/* Away from Undo, because it cannot be taken back. */
+.draw-clear {
+  margin-left: auto;
+}
+
+.draw-dot {
+  border-radius: var(--ybz-radius-pill);
+  background: currentColor;
+}
+
+.draw-dot[data-size='0'] {
+  width: var(--draw-dot-thin);
+  height: var(--draw-dot-thin);
+}
+
+.draw-dot[data-size='1'] {
+  width: var(--draw-dot-medium);
+  height: var(--draw-dot-medium);
+}
+
+.draw-dot[data-size='2'] {
+  width: var(--draw-dot-thick);
+  height: var(--draw-dot-thick);
+}
+
+/* Guessing */
+
+.draw-guess {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ybz-space-2);
+}
+
+.draw-guess-row {
+  display: flex;
+  gap: var(--ybz-space-2);
+}
+
+.draw-guess-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.draw-reply {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ybz-space-3);
+  /* Room for one line, so that a reply does not push the page down. */
+  min-height: calc(var(--ybz-type-body-size) * var(--ybz-type-body-line-height));
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-body-size);
+  overflow-wrap: anywhere;
+}
+
+.draw-reply p:last-child:not(:first-child) {
+  flex: none;
+}
+
+.draw-feed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ybz-space-1);
+}
+
+.draw-feed li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ybz-space-2);
+  padding: var(--ybz-space-2) 0;
+  color: var(--ybz-color-text-muted);
+  font-size: var(--ybz-type-value-size);
+}
+
+.draw-feed li + li {
+  border-top: var(--ybz-border-width-hairline) solid var(--ybz-divider-color);
+}
+
+.draw-feed .play-icon {
+  margin-top: var(--ybz-space-half);
+}
+
+.draw-guess-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.draw-guess-text bdi {
+  color: var(--ybz-color-text-primary);
+}
+
+.draw-by {
+  margin-right: var(--ybz-space-1);
+  font-weight: var(--ybz-font-weight-medium);
+}
+
+.draw-by bdi {
+  color: inherit;
+}
+
+.draw-verdict {
+  flex: none;
+}
+
+.draw-feed [data-verdict='right'],
+.draw-feed [data-verdict='close'] {
+  color: var(--ybz-color-text-primary);
+  font-weight: var(--ybz-font-weight-semibold);
+}
