@@ -32,6 +32,7 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
     gaps: [],
     openInAnotherTab: false,
     liveInAnotherTab: false,
+    away: null,
   };
 
   const update = (change: Partial<RoomSnapshot>) => {
@@ -78,7 +79,7 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
     leave: () => {
       leaves += 1;
       streams = [];
-      update({ status: 'left', reason: null, others: [], someoneBlocked: false, gaps: [], openInAnotherTab: false, liveInAnotherTab: false });
+      update({ status: 'left', reason: null, others: [], someoneBlocked: false, gaps: [], openInAnotherTab: false, liveInAnotherTab: false, away: null });
       return Promise.resolve();
     },
   };

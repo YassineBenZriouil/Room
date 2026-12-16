@@ -43,6 +43,7 @@
   color: var(--ybz-color-text-muted);
   font-size: var(--ybz-type-value-size);
   line-height: 1;
+  white-space: nowrap;
 }
 
 /* The paper */

@@ -1,5 +1,6 @@
 import { getRelaySockets, joinRoom, setRelayConnectivity } from 'trystero';
 import { isCleanName } from '../room/name';
+import { createPauseWatch, nextAway, type Away } from './away';
 import { findGaps, findSurplus, isGroupReport, type GroupReport, type Reach } from './group';
 import { createRoster, type Present } from './hold';
 import { micOfPerson } from './mic';
@@ -56,6 +57,12 @@ const reopenRelays = () => {
   setRelayConnectivity('auto');
 };
 
+/** Ends a dead connection now. Closing fires no event by itself, so Trystero also has to be told. */
+const giveUp = (connection: RTCPeerConnection) => {
+  connection.close();
+  connection.dispatchEvent(new Event('iceconnectionstatechange'));
+};
+
 const turnConfig = readTurnConfig(import.meta.env.VITE_TURN_CONFIG as string | undefined);
 
 /** Infinity when the other side does not answer in time, null when they have just gone. */
@@ -90,6 +97,9 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   const toldReport = new Map<string, string>();
   const gapsSince = new Map<string, number>();
   const retry = createRetry();
+  const pauses = createPauseWatch();
+  let away: Away | null = null;
+  let awaySince = 0;
   let surplusSince: number | null = null;
   let tellReport: (peerId: string, report: GroupReport) => Promise<unknown> = () => Promise.resolve();
   let sayGoodbye: () => Promise<unknown> = () => Promise.resolve();
@@ -180,6 +190,11 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       return [{ you: rest.length < pair.length, names: rest.map(nameOf) }];
     });
 
+  const setAway = (next: Away | null) => {
+    away = next;
+    awaySince = Date.now();
+  };
+
   const read = (): RoomSnapshot => {
     const active = ended === null && broken === null;
     const now = Date.now();
@@ -195,6 +210,8 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       lastRelayAt = now;
       relayFailed = false;
     }
+    const nowAway = active ? nextAway(away, awaySince, reached, now) : null;
+    if (nowAway !== away) setAway(nowAway);
     for (const [peerId, at] of blocked) if (now - at > BLOCKED_MEMORY_MS) blocked.delete(peerId);
     return {
       ...deriveStatus({
@@ -215,6 +232,7 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       gaps,
       openInAnotherTab: myTabs.length > 0,
       liveInAnotherTab: myTabs.some((peerId) => mics.get(peerId) === 'on'),
+      away,
     };
   };
 
@@ -328,7 +346,38 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
     if (!leaving) refresh();
   };
 
+  /** The page was stopped in the background, so nothing it believes about its connections is sure. */
+  const comeBack = async () => {
+    if (!room || leaving) return;
+    const current = room;
+    // The sockets can look open long after the system has closed them, so they are opened again.
+    lastRelayAt = Date.now();
+    relayFailed = false;
+    const peers = Object.entries(current.getPeers()).filter(([, { userId }]) => userId !== selfId);
+    const wasAlone = snapshot.others.length === 0;
+    if (wasAlone || peers.length > 0) reopenRelays();
+    if (wasAlone) return;
+    setAway('checking');
+    const answers = await Promise.all(
+      peers.map(async ([peerId, { connection }]) => {
+        const answer = await ping(current, peerId);
+        // The browser would notice this itself, but only after up to 18 seconds.
+        if (answer === Infinity && connection && !leaving) giveUp(connection);
+        return answer !== null && answer !== Infinity;
+      }),
+    );
+    if (leaving) return;
+    if (answers.length > 0 && answers.every(Boolean)) setAway(null);
+    else {
+      setAway('rejoining');
+      // People do not answer someone they still seem to be connected to, so this has to come last.
+      if (navigator.onLine) reopenRelays();
+    }
+    refresh();
+  };
+
   const refresh = () => {
+    if (pauses.isBack(document.visibilityState === 'visible', Date.now())) void comeBack();
     tellMic();
     sendStream();
     checkGroup();
@@ -514,11 +563,13 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
     const measurer = setInterval(() => void measureAll(), MEASURE_MS);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', refresh);
+    document.addEventListener('visibilitychange', refresh);
     cleanups.push(() => {
       clearInterval(poll);
       clearInterval(measurer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', refresh);
+      document.removeEventListener('visibilitychange', refresh);
     });
     void previousLeave.then(start);
   }

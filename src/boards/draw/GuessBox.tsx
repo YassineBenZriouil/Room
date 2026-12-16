@@ -53,7 +53,7 @@ export default function GuessBox({ tries, latest, onGuess }: Props) {
   else if (sent && latest === 'wrong') reply = `“${sent.text}” is wrong.`;
 
   return (
-    <form className="draw-guess" onSubmit={submit} noValidate>
+    <form className="draw-guess" data-above-keyboard onSubmit={submit} noValidate>
       <label className="label" htmlFor={id}>
         Your guess
       </label>

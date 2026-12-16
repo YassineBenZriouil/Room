@@ -5,6 +5,8 @@ import './room-tokens.css';
 import './styles.css';
 import App from './App';
 import { createController } from './app/controller';
+import { followKeyboard } from './app/screen';
+import { keepAppFiles } from './app/worker';
 import { connect } from './net';
 
 const root = document.getElementById('root');
@@ -25,3 +27,6 @@ createRoot(root).render(
     <App controller={controller} />
   </StrictMode>,
 );
+
+followKeyboard();
+keepAppFiles();

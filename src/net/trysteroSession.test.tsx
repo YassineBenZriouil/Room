@@ -161,6 +161,67 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+/** What a phone does to a page in the background: no timer runs, and then time has passed. */
+const sleep = async (ms: number) => {
+  vi.setSystemTime(Date.now() + ms);
+  await act(() => vi.advanceTimersByTimeAsync(500));
+};
+
+describe('coming back from the background', () => {
+  const meet = async () => {
+    const session = await start();
+    const connection = Object.assign(new EventTarget(), { close: vi.fn(), getStats: () => Promise.resolve(new Map()) });
+    room().peers['p1'] = 'sam';
+    const getPeers = room().api.getPeers;
+    room().api.getPeers = () =>
+      Object.fromEntries(Object.entries(getPeers()).map(([id, peer]) => [id, { ...peer, connection: connection as never }]));
+    room().emit('userJoin');
+    // Trystero ends the peer when it hears that the connection has closed.
+    connection.addEventListener('iceconnectionstatechange', () => room().drop('p1'));
+    net.setRelayConnectivity.mockClear();
+    return { session, connection };
+  };
+
+  it('opens the relays again, and says nothing when the call is still there', async () => {
+    const { session, connection } = await meet();
+    let answer: (ms: number) => void = () => {};
+    room().api.ping.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await sleep(20_000);
+    expect(net.setRelayConnectivity).toHaveBeenCalledTimes(2);
+    expect(session.getSnapshot()).toMatchObject({ status: 'connected', away: 'checking' });
+    answer(40);
+    await flush();
+    expect(session.getSnapshot()).toMatchObject({ status: 'connected', away: null });
+    expect(connection.close).not.toHaveBeenCalled();
+  });
+
+  it('ends a dead connection at once, rejoins, and says so', async () => {
+    const { session, connection } = await meet();
+    room().api.ping.mockImplementation(() => new Promise(() => {}));
+    await sleep(60_000);
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(connection.close).toHaveBeenCalledOnce();
+    expect(session.getSnapshot()).toMatchObject({ status: 'reconnecting', away: 'rejoining' });
+    // Announced again after the old connection was gone.
+    expect(net.setRelayConnectivity).toHaveBeenCalledTimes(4);
+    room().peers['p1'] = 'sam';
+    room().emit('userJoin');
+    expect(session.getSnapshot()).toMatchObject({ status: 'connected', away: 'back' });
+    await act(() => vi.advanceTimersByTimeAsync(7_000));
+    expect(session.getSnapshot().away).toBeNull();
+    expect(room().api.leave).not.toHaveBeenCalled();
+  });
+
+  it('alone, only looks for the relays again, without an alarm', async () => {
+    const session = await start();
+    net.setRelayConnectivity.mockClear();
+    net.getRelaySockets.mockReturnValue({ relay: { readyState: WebSocket.CLOSED } });
+    await sleep(60_000);
+    expect(net.setRelayConnectivity).toHaveBeenCalledTimes(2);
+    expect(session.getSnapshot()).toMatchObject({ status: 'joining', away: null });
+  });
+});
+
 describe('the Trystero session', () => {
   it('joins with the fixed settings and shares the name at once', async () => {
     const session = await start();

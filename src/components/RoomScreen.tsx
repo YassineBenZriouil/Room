@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Call, Notice } from '../audio/call';
 import type { MicProblem } from '../audio/microphone';
 import type { ProcessingKey } from '../audio/settings';
 import { MAX_PEOPLE, type Gap, type Mic, type Quality, type RoomSession, type RoomSnapshot, type RoomStatus, type UnavailableReason } from '../net';
 import type { GameTable } from '../app/gameTable';
+import { usePhoneLayout } from '../app/screen';
 import CopyLink from './CopyLink';
 import GameArea from './GameArea';
 import Icon, { type IconName } from './Icon';
@@ -66,12 +67,13 @@ function gapText({ you, names }: Gap): string {
     : `${listNames.format(known)} cannot hear each other.`.replace(/^s/, 'S');
 }
 
-type Voice = Mic | 'speaking' | 'unknown' | 'elsewhere' | 'reconnecting';
+type Voice = Mic | 'speaking' | 'held' | 'unknown' | 'elsewhere' | 'reconnecting';
 
 const VOICE: Record<Voice, { icon: IconName; text: string }> = {
   speaking: { icon: 'speaking', text: 'Speaking' },
   on: { icon: 'mic', text: 'Microphone on' },
   muted: { icon: 'micOff', text: 'Muted' },
+  held: { icon: 'micOff', text: 'Stopped by your device' },
   off: { icon: 'listening', text: 'Listening' },
   unknown: { icon: 'dashed', text: 'Connecting' },
   reconnecting: { icon: 'dashed', text: 'Reconnecting' },
@@ -136,6 +138,12 @@ const LIVE: Record<Exclude<RoomStatus, 'left' | 'full'>, { icon: IconName; text:
   unavailable: { icon: 'alert', text: 'Not connected' },
 };
 
+const AWAY: Record<NonNullable<RoomSnapshot['away']>, { icon: IconName; text: string }> = {
+  checking: { icon: 'dashed', text: 'Your device paused Room. Checking the call.' },
+  rejoining: { icon: 'dashed', text: 'Your device paused Room, so the call stopped. Rejoining by itself.' },
+  back: { icon: 'check', text: 'You are back in the call.' },
+};
+
 const noTable = () => () => {};
 
 export default function RoomScreen({ session, call, table, onLeave, onJoinAgain, onCreate }: Props) {
@@ -151,6 +159,16 @@ export default function RoomScreen({ session, call, table, onLeave, onJoinAgain,
   const shownTitle = useRef(title);
   const [soundOpen, setSoundOpen] = useState(false);
   const soundButton = useRef<HTMLButtonElement>(null);
+  // On a phone the buttons are a bar under the game, so they also come after it in the page.
+  const isBar = usePhoneLayout() && isPlaying;
+  const actions = useRef<HTMLDivElement>(null);
+  const focusedAction = useRef(-1);
+
+  // Moving the buttons makes new ones, so the one that had the focus gets it again.
+  useLayoutEffect(() => {
+    if (focusedAction.current < 0 || document.activeElement !== document.body) return;
+    actions.current?.querySelectorAll('button')[focusedAction.current]?.focus({ preventScroll: true });
+  }, [isBar]);
 
   useEffect(() => {
     // On a phone with a game, the button is at the bottom and the settings are further up.
@@ -165,7 +183,49 @@ export default function RoomScreen({ session, call, table, onLeave, onJoinAgain,
 
   const present = room.others.filter(({ connection }) => connection === 'connected').length + 1;
   const live = ending || room.status === 'left' || room.status === 'full' ? null : LIVE[room.status];
+  const away = room.away && room.reason !== 'offline' ? AWAY[room.away] : null;
   const isLost = room.status === 'unavailable';
+
+  const buttons = (
+    <div
+      ref={actions}
+      className="call-actions"
+      onFocus={(event) => {
+        focusedAction.current = [...event.currentTarget.querySelectorAll<Element>('button')].indexOf(event.target);
+      }}
+      onBlur={(event) => {
+        // Not when the button is being removed: that is the case to notice.
+        if (event.target.isConnected) focusedAction.current = -1;
+      }}
+    >
+      <CopyLink quiet={audio.soundBlocked || isLost || isPlaying} short={isBar}>
+        {/* One button for every state, so it keeps the focus when its label changes. */}
+        <button
+          type="button"
+          className="btn btn-ghost btn-mic"
+          aria-disabled={audio.asking}
+          onClick={audio.mic === 'off' ? call.turnOnMic : call.toggleMute}
+        >
+          {audio.asking
+            ? (isPlaying ? 'Allow mic' : 'Allow the microphone')
+            : { on: 'Mute', muted: 'Unmute', off: isPlaying ? 'Turn on mic' : 'Turn on microphone' }[audio.mic]}
+        </button>
+        <button
+          ref={soundButton}
+          type="button"
+          className="btn btn-ghost"
+          aria-expanded={soundOpen}
+          aria-controls={soundOpen ? 'sound' : undefined}
+          onClick={() => setSoundOpen(!soundOpen)}
+        >
+          Sound
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onLeave}>
+          Leave
+        </button>
+      </CopyLink>
+    </div>
+  );
 
   return (
     <section className="stack">
@@ -193,11 +253,11 @@ export default function RoomScreen({ session, call, table, onLeave, onJoinAgain,
       {live && (
         <div className="room" data-playing={isPlaying}>
           <div className="call">
-            <p className="status" role="status" data-fine={room.status === 'connected'}>
-              <Icon name={live.icon} />
+            <p className="status" role="status" data-fine={room.status === 'connected' && !away}>
+              <Icon name={(away ?? live).icon} />
               <span>
-                {live.text}
-                {room.status === 'reconnecting' &&
+                {(away ?? live).text}
+                {!away && room.status === 'reconnecting' &&
                   (room.reason === 'offline'
                     ? '. This browser is offline. The call goes on when your connection is back.'
                     : '. This happens by itself.')}
@@ -256,6 +316,15 @@ export default function RoomScreen({ session, call, table, onLeave, onJoinAgain,
             )}
 
             <div className="live" aria-live="polite">
+              {audio.held && (
+                <div className="notice notice-quiet">
+                  <Icon name="micOff" />
+                  <span>Your device has stopped the microphone, for example for a phone call. Others cannot hear you.</span>
+                  <button type="button" className="btn btn-ghost" onClick={call.reopenMic}>
+                    Try again
+                  </button>
+                </div>
+              )}
               {audio.notices.length > 0 && (
                 <div className="notice notice-quiet">
                   <Icon name="alert" />
@@ -293,7 +362,7 @@ export default function RoomScreen({ session, call, table, onLeave, onJoinAgain,
                 <PersonRow
                   name={room.selfName}
                   state={
-                    audio.selfSpeaking ? 'speaking' : audio.mic !== 'on' && room.liveInAnotherTab ? 'elsewhere' : audio.mic
+                    audio.selfSpeaking ? 'speaking' : audio.held ? 'held' : audio.mic !== 'on' && room.liveInAnotherTab ? 'elsewhere' : audio.mic
                   }
                   you
                 />
@@ -322,32 +391,7 @@ export default function RoomScreen({ session, call, table, onLeave, onJoinAgain,
               </p>
             )}
 
-            <CopyLink quiet={audio.soundBlocked || isLost || isPlaying}>
-              {/* One button for every state, so it keeps the focus when its label changes. */}
-              <button
-                type="button"
-                className="btn btn-ghost btn-mic"
-                aria-disabled={audio.asking}
-                onClick={audio.mic === 'off' ? call.turnOnMic : call.toggleMute}
-              >
-                {audio.asking
-                  ? (isPlaying ? 'Allow mic' : 'Allow the microphone')
-                  : { on: 'Mute', muted: 'Unmute', off: isPlaying ? 'Turn on mic' : 'Turn on microphone' }[audio.mic]}
-              </button>
-              <button
-                ref={soundButton}
-                type="button"
-                className="btn btn-ghost"
-                aria-expanded={soundOpen}
-                aria-controls={soundOpen ? 'sound' : undefined}
-                onClick={() => setSoundOpen(!soundOpen)}
-              >
-                Sound
-              </button>
-              <button type="button" className="btn btn-ghost" onClick={onLeave}>
-                Leave
-              </button>
-            </CopyLink>
+            {!isBar && buttons}
 
             {soundOpen && (
               <SoundPanel
@@ -363,6 +407,7 @@ export default function RoomScreen({ session, call, table, onLeave, onJoinAgain,
             )}
           </div>
           {engine && <GameArea engine={engine} present={present} />}
+          {isBar && buttons}
         </div>
       )}
     </section>

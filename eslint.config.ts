@@ -47,7 +47,11 @@ export default defineConfig([
     },
   },
   {
-    files: ['*.config.ts'],
+    files: ['worker/sw.ts'],
+    languageOptions: { globals: globals.serviceworker },
+  },
+  {
+    files: ['*.config.ts', 'worker/plugin.ts', 'worker/*.test.ts'],
     languageOptions: { globals: globals.node },
   },
 ]);

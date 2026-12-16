@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 export interface FakeTrack extends EventTarget {
   enabled: boolean;
   readyState: 'live' | 'ended';
+  muted: boolean;
   label: string;
   getSettings: () => MediaTrackSettings;
   stop: () => void;
@@ -13,6 +14,7 @@ export function fakeStream(label = '', settings: MediaTrackSettings = {}) {
   const track: FakeTrack = Object.assign(new EventTarget(), {
     enabled: true,
     readyState: 'live' as const,
+    muted: false,
     label,
     getSettings: () => settings,
     stop: () => {
@@ -37,6 +39,7 @@ export function fakeStream(label = '', settings: MediaTrackSettings = {}) {
 export function installMicrophone(open: () => Promise<MediaStream>, permission: PermissionState = 'prompt') {
   const getUserMedia = vi.fn<(constraints: MediaStreamConstraints) => Promise<MediaStream>>(open);
   vi.stubGlobal('navigator', Object.create(navigator, {
+    onLine: { value: true },
     mediaDevices: { value: { getUserMedia } },
     permissions: { value: { query: () => Promise.resolve({ state: permission }) } },
   }));
@@ -74,6 +77,7 @@ export function installDevices(names: { microphones: string[]; speakers?: string
     ],
   });
   vi.stubGlobal('navigator', Object.create(navigator, {
+    onLine: { value: true },
     mediaDevices: { value: mediaDevices },
     permissions: { value: { query: () => Promise.resolve({ state: 'granted' }) } },
   }));

@@ -307,3 +307,52 @@ describe('screens', () => {
     expect(screen.queryByRole('button', { name: 'Tap to hear the call' })).toBeNull();
   });
 });
+
+describe('on a phone', () => {
+  const onPhone = (share: () => Promise<void>) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    const writeText = vi.fn(() => Promise.resolve());
+    const shared = vi.fn<(data: ShareData) => Promise<void>>(share);
+    const own = { onLine: { value: true }, share: { value: shared }, clipboard: { value: { writeText } } };
+    return { shared, writeText, install: () => vi.stubGlobal('navigator', Object.create(navigator, own)) };
+  };
+  it('opens the share sheet with the link, and says nothing when it is closed again', async () => {
+    const phone = onPhone(() => Promise.reject(new DOMException('', 'AbortError')));
+    phone.install();
+    open(`#${CODE}`);
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Ana' } });
+    fireEvent.click(button('Join without microphone'));
+    await act(async () => fireEvent.click(button('Share link')));
+    expect(phone.shared).toHaveBeenCalledExactlyOnceWith({ title: 'Room', url: location.href });
+    expect(phone.writeText).not.toHaveBeenCalled();
+    expect(button('Share link')).toBeTruthy();
+  });
+
+  it('copies the link when the share sheet does not open', async () => {
+    const phone = onPhone(() => Promise.reject(new DOMException('', 'NotAllowedError')));
+    phone.install();
+    open(`#${CODE}`);
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Ana' } });
+    fireEvent.click(button('Join without microphone'));
+    await act(async () => fireEvent.click(button('Share link')));
+    expect(phone.writeText).toHaveBeenCalledExactlyOnceWith(location.href);
+    expect(button('Copied')).toBeTruthy();
+  });
+
+  it('says on the first screens that a call needs a connection', () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    open();
+    expect(screen.getByText('You are offline. A call needs an internet connection.')).toBeTruthy();
+    online.mockReturnValue(true);
+    act(() => void window.dispatchEvent(new Event('online')));
+    expect(screen.queryByText(/You are offline/)).toBeNull();
+  });
+
+  it('says what happened after the background', async () => {
+    await joinAs('Ana');
+    update({ status: 'reconnecting', away: 'rejoining' });
+    expect(screen.getByRole('status').textContent).toBe('Your device paused Room, so the call stopped. Rejoining by itself.');
+    update({ status: 'connected', away: 'back' });
+    expect(screen.getByRole('status').textContent).toBe('You are back in the call.');
+  });
+});

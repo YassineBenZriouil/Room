@@ -5,6 +5,7 @@ import type { Connect, Mic, RoomSession } from '../net/types';
 import { createRoomCode, readHash } from '../room/code';
 import { openGameTable, type GameTable } from './gameTable';
 import { loadInside, loadMic, loadName, loadSound, saveInside, saveMic, saveName, saveSound } from './storage';
+import { keepAwakeDuring } from './wakeLock';
 
 export type View =
   | { screen: 'start' }
@@ -31,6 +32,7 @@ export function createController(
   const listeners = new Set<() => void>();
   const joinedHere = new Set<string>();
   let view: View = { screen: 'start' };
+  let letSleep = () => {};
 
   const show = (next: View) => {
     view = next;
@@ -42,6 +44,7 @@ export function createController(
     // First, so the recording light goes off at once.
     view.call.stop();
     view.table.close();
+    letSleep();
     void view.session.leave();
   };
 
@@ -59,6 +62,7 @@ export function createController(
     joinedHere.add(code);
     const session = connect({ code, name });
     const call = openCall(session, { choice, mayAsk, onChoice: saveMic, sound: loadSound(), onSound: saveSound });
+    letSleep = keepAwakeDuring(session);
     show({ screen: 'room', code, session, call, table: openGameTable(session) });
   };
 

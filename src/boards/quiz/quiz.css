@@ -6,7 +6,7 @@
 }
 
 /* On a phone many questions take two lines. Keeping room for both holds the answers in place. */
-@media (max-width: 767px) {
+@media (max-width: 767px) and (min-height: 481px) {
   .quiz-question {
     min-height: calc(2 * 1.25em);
   }

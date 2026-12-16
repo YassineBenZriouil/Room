@@ -18,5 +18,13 @@
   --room-voice-compact: 28px;
   --room-game-columns: 220px;
   /* The bar with Mute and Leave at the bottom of a phone, without the safe area. */
-  --room-bar-height: 60px;
+  --room-bar-height: calc(var(--ybz-size-touch-target) + 2 * var(--ybz-space-2) + var(--ybz-border-width-hairline));
+  /* The same buttons at the edge of a phone on its side. */
+  --room-rail-width: 124px;
+  /* While typing a guess: the smallest paper, and the height of the field with its label. */
+  --room-paper-min: 160px;
+  --room-guess-height: 133px;
+  /* Beside a board on a phone on its side: the least width for the text, and for the field in it. */
+  --room-side-width: 144px;
+  --room-guess-min: 120px;
 }

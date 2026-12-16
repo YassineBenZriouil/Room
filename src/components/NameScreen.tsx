@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { loadName } from '../app/storage';
 import { cleanName, nameError } from '../room/name';
+import OfflineNote from './OfflineNote';
 
 export default function NameScreen({ onJoin }: { onJoin: (name: string, withMic: boolean) => void }) {
   const [value, setValue] = useState(loadName);
@@ -31,7 +32,8 @@ export default function NameScreen({ onJoin }: { onJoin: (name: string, withMic:
   return (
     <form className="stack" onSubmit={submit} noValidate>
       <h1>Join the room</h1>
-      <div className="field">
+      <OfflineNote />
+      <div className="field" data-above-keyboard>
         <label className="label" htmlFor="name">
           Your name
         </label>
@@ -41,6 +43,7 @@ export default function NameScreen({ onJoin }: { onJoin: (name: string, withMic:
           className="input"
           type="text"
           autoComplete="nickname"
+          enterKeyHint="go"
           placeholder="e.g. Sam"
           value={value}
           data-focus

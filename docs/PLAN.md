@@ -12,7 +12,7 @@ Open a link and you are in an audio call with 2 to 4 people, with small games to
 | 5 | Game framework and Connect 4 | Done |
 | 6 | Draw and guess | Built; drawing with a finger or pen on a real device not tested yet |
 | 7 | More games | Done |
-| 8 | Mobile and PWA | Not started |
+| 8 | Mobile and PWA | Built; no real iPhone or Android phone tested yet |
 | 9 | Accessibility, privacy and performance | Not started |
 | 10 | Ship | Not started |
 
@@ -259,8 +259,23 @@ Connection states, always shown as text:
 **Tests:** wake lock and return-from-background logic with mocks; share fallback; screens at 360, 375 and 390px; service worker updates to a new version.
 
 **Done when**
-- [ ] On a real iPhone and a real Android phone: join, talk, play and leave. Any device not tested is written down.
-- [ ] Locking the phone and coming back either keeps the call or rejoins it, with a clear message.
+- [ ] On a real iPhone and a real Android phone: join, talk, play and leave. Any device not tested is written down. (**No real phone was tested.** Checked headless: Chromium as a touch phone at 360, 375 and 390px, upright and on its side, and WebKit, the engine of Safari, as a listener without a microphone. Firefox starts and keeps its files, but its test build could not make any WebRTC connection on this computer, not even without Room.)
+- [ ] Locking the phone and coming back either keeps the call or rejoins it, with a clear message. (Works when emulated: the page's scripts were stopped and its packets dropped for 12, 30 and 60 seconds. Sound was back both ways within about 2 seconds of the return in the runs outside a game, and the game went on.)
+
+**What was decided while building**
+- **Service worker** (`worker/sw.ts`, by hand, no new dependency): keeps the page and everything in `/assets` of its own build, all at installation and nothing later. Files come from the copy first, the page from the network first (the copy after 3 seconds, or when the site fails). All other requests pass it by.
+- **Updates:** the next visit or refresh gets the new build. The new worker waits until every Room page is closed, and only then are the old files removed, so nothing is swapped or reloaded during a call. A page newer than its worker finds its files in the waiting worker's copy. Do not add `skipWaiting`.
+- **Back from the background** (`src/net/away.ts`): a gap in the half-second timer means that the page was stopped. Room then opens the relays again, asks each person for an answer within 4 seconds, and ends connections that stay silent. It rejoins in the same page. No reload, because that can lose the microphone.
+- **The system can hold the microphone back**, as in a phone call. After one second others see "Muted", the person is told, and it comes back by itself or with "Try again".
+- **The screen stays on** for the whole stay in the room, also while waiting alone.
+- **Share** is one button that replaces "Copy link" on touch screens. It copies if the sheet fails.
+- **During a game on a phone** the header is hidden on most screens, so that a whole board fits. On its side, the buttons are at the right edge and the text is beside the board. The buttons follow the board in tab order.
+- **While typing a guess,** the drawing shrinks so that it fits above the keyboard together with the field. Tested with a pretended keyboard only.
+
+**Limits on phones**
+- On an iPhone, a link opens in the browser, not in the app on the home screen, and the two do not share the saved name.
+- Going back, also with a swipe from the edge, leaves the room.
+- After a reload, a browser that does not remember the microphone permission brings the person back as a listener.
 
 **Try it:** open the link on a phone. This needs an HTTPS deployment. **Needs the user's approval**, if not already given in phase 2.
 
@@ -287,7 +302,7 @@ Connection states, always shown as text:
 
 **What gets built**
 - README with dark and light screenshots, a short demo, the honest limits and the website link. Link preview image and page details.
-- `vercel.json`. **Do not copy the headers from Keeply-Landing:** they block the microphone and every relay. Room needs `microphone=(self)` and `connect-src 'self' wss:`. Check the pinned Trystero version and its relays one last time.
+- `vercel.json`. **Do not copy the headers from Keeply-Landing:** they block the microphone and every relay. Room needs `microphone=(self)`, `screen-wake-lock=(self)`, `web-share=(self)` and `connect-src 'self' wss:`. For phase 8 it also needs `worker-src 'self'` and `manifest-src 'self'`, and `/sw.js` must not be cached (`Cache-Control: public, max-age=0, must-revalidate`, as Vercel does by default). `connect-src 'self'` also covers what the service worker fetches. A missing file must answer 404, so no rewrite of everything to the page. Check the pinned Trystero version and its relays one last time.
 
 Publishing steps, **each needing the user's approval:**
 

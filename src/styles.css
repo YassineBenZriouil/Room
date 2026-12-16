@@ -1,5 +1,5 @@
-/* Room styles. Values read YBZ tokens or Room's own (--room-*). One layout breakpoint at 768px.
- * No shadows, gradients or entrance animations. */
+/* Room styles. Values read YBZ tokens or Room's own (--room-*). One layout breakpoint at 768px;
+ * a phone on its side is wider, so it is known by its height (the same condition is in src/app/screen.ts). No shadows, gradients or entrance animations. */
 
 *,
 *::before,
@@ -9,6 +9,15 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  /* Pulling the page down would reload it, and end the call for a moment. */
+  overscroll-behavior: none;
+}
+
+/* Two quick taps are two taps, not a zoom. */
+button,
+label,
+select {
+  touch-action: manipulation;
 }
 
 body {
@@ -64,7 +73,9 @@ select {
   min-height: 100dvh;
   max-width: calc(var(--ybz-size-panel) + 2 * var(--ybz-spacing-panel-x));
   margin: 0 auto;
-  padding: 0 var(--ybz-spacing-panel-x);
+  --room-page-x: var(--ybz-spacing-panel-x);
+  padding: env(safe-area-inset-top) max(var(--room-page-x), env(safe-area-inset-right)) 0
+    max(var(--room-page-x), env(safe-area-inset-left));
 }
 
 main {
@@ -424,6 +435,11 @@ h1 {
 
 .quality rect[data-on='true'] {
   fill: var(--ybz-color-text-primary);
+}
+
+/* Only there to keep the buttons together when they move. */
+.call-actions {
+  display: contents;
 }
 
 /* Room screen: the call, and the game table beside it */
@@ -812,17 +828,18 @@ h1 {
   color: var(--ybz-tab-text-active);
 }
 
-@media (min-width: 768px) {
+@media (min-width: 768px) and (min-height: 481px) {
   /* Most boards then fit without scrolling. */
   .page:has([data-playing='true']) {
     gap: var(--ybz-space-4);
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 480px) {
   .page {
+    --room-page-x: var(--ybz-spacing-panel-x-mobile);
+
     gap: var(--ybz-spacing-panel-top-mobile);
-    padding: 0 var(--ybz-spacing-panel-x-mobile);
   }
 
   h1 {
@@ -834,7 +851,8 @@ h1 {
     border-radius: var(--ybz-card-radius-mobile);
   }
 
-  .segmented button {
+  .segmented button,
+  .volume input {
     min-height: var(--ybz-size-touch-target);
   }
 
@@ -878,6 +896,11 @@ h1 {
     padding-bottom: calc(var(--room-bar-height) + env(safe-area-inset-bottom));
   }
 
+  /* The bar already keeps it clear of the edge of the screen. */
+  .page:has([data-playing='true']) .site-footer {
+    padding-bottom: var(--ybz-space-2);
+  }
+
   html:has([data-playing='true']) {
     scroll-padding: calc(var(--room-bar-height) + var(--ybz-space-2)) 0;
   }
@@ -897,7 +920,7 @@ h1 {
 
   [data-playing='true'] .people {
     position: sticky;
-    top: 0;
+    top: env(safe-area-inset-top);
     z-index: 1;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -951,8 +974,8 @@ h1 {
     left: 0;
     z-index: 1;
     display: flex;
-    padding: var(--ybz-space-2) var(--ybz-spacing-panel-x-mobile);
-    padding-bottom: calc(var(--ybz-space-2) + env(safe-area-inset-bottom));
+    padding: var(--ybz-space-2) max(var(--room-page-x), env(safe-area-inset-right))
+      calc(var(--ybz-space-2) + env(safe-area-inset-bottom)) max(var(--room-page-x), env(safe-area-inset-left));
     background: var(--ybz-color-bg-page);
     border-top: var(--ybz-border-width-hairline) solid var(--ybz-divider-color);
   }
@@ -963,9 +986,184 @@ h1 {
   }
 }
 
-/* A phone on its side: the board needs the height more than the people do. */
-@media (max-width: 767px) and (max-height: 480px) {
+/* While the keyboard of a phone is open, what is left belongs to the board and the field. */
+@media (max-width: 767px), (max-height: 480px) {
+  [data-typing] [data-playing='true'] .actions-call {
+    display: none;
+  }
+
+  [data-typing] [data-playing='true'] .people {
+    position: static;
+  }
+
+  [data-typing] .draw-paper {
+    max-width: max(
+      var(--room-paper-min),
+      calc((var(--room-visible-height) - var(--room-guess-height)) * 4 / 3)
+    );
+  }
+}
+
+/* Most phones: without the name of the app, a whole board fits between the people and the bar. The
+ * header is back as soon as the game is over. */
+@media (max-width: 767px) and (max-height: 760px), (max-height: 480px) {
+  .page:has([data-playing='true']) .site-header {
+    display: none;
+  }
+
+  .page:has([data-playing='true']) {
+    padding-top: calc(var(--ybz-space-2) + env(safe-area-inset-top));
+  }
+
+  .room[data-playing='true'],
+  [data-playing='true'] .table {
+    gap: var(--ybz-space-2);
+  }
+
+  [data-playing='true'] .live:empty,
+  [data-playing='true'] .table > .live:empty {
+    margin-top: calc(-1 * var(--ybz-space-2));
+  }
+
+  [data-playing='true'] .play {
+    --play-gap: var(--ybz-space-3);
+  }
+}
+
+/* A phone on its side: the buttons go to the edge, and the board gets the whole height with
+ * everything else next to it. */
+@media (max-height: 480px) and (min-width: 560px) {
+  .page:has([data-playing='true']) {
+    --room-board-height: calc(100dvh - 2 * var(--ybz-space-2) - env(safe-area-inset-bottom));
+    /* What is left for the board when the buttons, the gaps and the text beside it have their place. */
+    --room-board-width: calc(
+      100vw - var(--room-rail-width) - var(--room-side-width) - var(--room-page-x) - 2 * var(--ybz-space-4) -
+        env(safe-area-inset-left) - env(safe-area-inset-right)
+    );
+
+    max-width: none;
+    margin: 0;
+    padding-right: calc(var(--room-rail-width) + var(--ybz-space-4) + env(safe-area-inset-right));
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  html:has([data-playing='true']) {
+    scroll-padding: var(--ybz-space-2) 0;
+  }
+
+  [data-playing='true'] .actions-call {
+    top: 0;
+    left: auto;
+    flex-direction: column;
+    justify-content: center;
+    width: calc(var(--room-rail-width) + env(safe-area-inset-right));
+    padding: var(--ybz-space-2);
+    padding-right: calc(var(--ybz-space-2) + env(safe-area-inset-right));
+    border-top: 0;
+    border-left: var(--ybz-border-width-hairline) solid var(--ybz-divider-color);
+  }
+
+  [data-playing='true'] .actions-call .btn {
+    flex: none;
+  }
+
   [data-playing='true'] .people {
     position: static;
+  }
+
+  [data-playing='true'] .people li {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--ybz-space-2);
+  }
+
+  [data-playing='true'] .people .person {
+    width: auto;
+  }
+
+  [data-playing='true'] .table {
+    max-width: none;
+  }
+
+  [data-playing='true'] .table :is(.c4, .dots, .play) {
+    max-width: none;
+  }
+
+  /* The board on the left, the rest on the right. */
+  [data-playing='true'] :is(.c4, .dots, .draw:has(.draw-sheet)) {
+    display: grid;
+    grid-template-rows: repeat(11, auto) 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--ybz-space-3) var(--ybz-space-4);
+  }
+
+  [data-playing='true'] :is(.c4, .dots, .draw:has(.draw-sheet)) > * {
+    grid-column: 2;
+  }
+
+  [data-playing='true'] .table :is(.c4-board, .dots-board, .draw-sheet) {
+    grid-row: 1 / span 12;
+    grid-column: 1;
+  }
+
+  [data-playing='true'] :is(.c4-players, .dots-players) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  [data-playing='true'] .quiz-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* 7 columns of 44 by 276, the shape of the drawing in Connect4Board.tsx, inside the padding. */
+  [data-playing='true'] .c4-board {
+    width: min(var(--room-board-width), calc(var(--room-board-height) * 308 / 276));
+  }
+
+  [data-playing='true'] .dots-board {
+    width: min(var(--room-board-width), var(--room-board-height));
+  }
+
+  [data-playing='true'] .draw-sheet {
+    flex-direction: row;
+  }
+
+  /* Never stretched to the height of the tools: every paper has the same shape. */
+  [data-playing='true'] .draw-paper {
+    flex: none;
+    align-self: flex-start;
+  }
+
+  [data-playing='true'] .draw-choices {
+    aspect-ratio: auto;
+  }
+
+  [data-playing='true'] .draw-paper {
+    width: min(
+      calc(var(--room-board-width) - var(--ybz-size-touch-target) - var(--ybz-space-2)),
+      calc(var(--room-board-height) * 4 / 3)
+    );
+  }
+
+  [data-playing='true'] :is(.draw-tools, .draw-sizes) {
+    flex-direction: column;
+  }
+
+  [data-playing='true'] .draw .play-scores {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  [data-playing='true'] .draw-guess-row {
+    flex-wrap: wrap;
+  }
+
+  [data-playing='true'] .draw-guess-row .input {
+    flex: 1 1 var(--room-guess-min);
+  }
+
+  [data-playing='true'] .draw-clear {
+    margin-top: auto;
+    margin-left: 0;
   }
 }

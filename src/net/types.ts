@@ -1,4 +1,5 @@
 import type { TableLink } from '../table';
+import type { Away } from './away';
 
 export type RoomStatus =
   | 'joining'
@@ -61,6 +62,8 @@ export interface RoomSnapshot {
   openInAnotherTab: boolean;
   /** Another tab of mine is sending sound, whatever this tab does. */
   liveInAnotherTab: boolean;
+  /** Set for a short time after this page was stopped in the background, if it was in a call. */
+  away: Away | null;
 }
 
 /** One stay in one room. After leave() it is finished; joining again needs a new session. */

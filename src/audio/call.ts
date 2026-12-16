@@ -18,6 +18,7 @@ import { volumeOf, withVolume, type Processing, type ProcessingKey, type SoundSe
 const SELF = 'self';
 /** When a device goes away, the system may need a moment to settle on another one. */
 const SECOND_TRY_MS = 1_000;
+const HELD_AFTER_MS = 1_000;
 
 /** Something about the devices the person should know. The call itself goes on. */
 export type Notice =
@@ -47,6 +48,8 @@ export interface CallSnapshot {
   /** The browser is asking the person for permission. */
   asking: boolean;
   problem: MicProblem | null;
+  /** The microphone is on, but the system gives no sound, for example during a phone call. */
+  held: boolean;
   selfSpeaking: boolean;
   /** Person ids, not tabs. */
   speaking: readonly string[];
@@ -62,6 +65,8 @@ export interface Call {
   /** Call it from a click, because the browser may ask for permission. */
   turnOnMic: () => void;
   toggleMute: () => void;
+  /** Opens the same microphone again, for when the system does not give it back. From a click. */
+  reopenMic: () => void;
   hear: () => void;
   chooseMicrophone: (id: string) => void;
   chooseSpeaker: (id: string) => void;
@@ -111,6 +116,10 @@ export const startCall: StartCall = (
   let again = false;
   let picked: string | null = null;
   let lost: string | null = null;
+  let held = false;
+  let heldTimer: ReturnType<typeof setTimeout> | undefined;
+  // Phones refuse the microphone to a page that is not on the screen.
+  let lostInBackground = false;
 
   const currentTrack = () => stream?.getAudioTracks()[0] ?? null;
   const deviceOf = (track: MediaStreamTrack | null) => track?.getSettings().deviceId ?? null;
@@ -143,7 +152,8 @@ export const startCall: StartCall = (
     mic,
     asking,
     problem,
-    selfSpeaking: mic === 'on' && meter.isSpeaking(SELF),
+    held: held && mic === 'on',
+    selfSpeaking: mic === 'on' && !held && meter.isSpeaking(SELF),
     speaking: [
       ...new Set(
         session
@@ -180,10 +190,26 @@ export const startCall: StartCall = (
 
   const setMic = (next: Mic) => {
     mic = next;
+    const told = next === 'on' && held ? 'muted' : next;
     // Others hear "on" before the sound starts and "muted" after it stops, never the other way.
-    if (next === 'on') session.setMic(next);
+    if (next === 'on') session.setMic(told);
     for (const track of stream?.getAudioTracks() ?? []) track.enabled = next === 'on';
-    session.setMic(next);
+    session.setMic(told);
+  };
+
+  /** The system stops the microphone during a phone call, and on some phones in the background. */
+  const followHold = () => {
+    clearTimeout(heldTimer);
+    const now = currentTrack()?.muted === true;
+    const update = () => {
+      if (stopped || held === now) return;
+      held = now;
+      if (stream) setMic(mic);
+      refresh();
+    };
+    // Switching to a headset also stops it, but only for a moment.
+    if (now) heldTimer = setTimeout(update, HELD_AFTER_MS);
+    else update();
   };
 
   const closeMic = () => {
@@ -192,6 +218,8 @@ export const startCall: StartCall = (
     session.setStream(null);
     stopStream(stream);
     stream = null;
+    clearTimeout(heldTimer);
+    held = false;
     picked = null;
     lost = null;
     micNotice = null;
@@ -211,6 +239,7 @@ export const startCall: StartCall = (
     // At once, because muting no longer reaches the old one.
     old.stop();
     meter.add(SELF, stream);
+    followHold();
   };
 
   /** Opens the picked microphone, or the same one again with other processing, or after a loss any
@@ -267,6 +296,7 @@ export const startCall: StartCall = (
           closeMic();
           setMic('off');
           problem = 'lost';
+          lostInBackground = document.visibilityState === 'hidden';
         } else if (old.readyState === 'ended') {
           lost = old.label;
           again = true;
@@ -289,7 +319,32 @@ export const startCall: StartCall = (
   };
 
   // "ended" fires when the device goes away, not when we stop the track ourselves.
-  const watch = (track: MediaStreamTrack) => track.addEventListener('ended', () => lose(track));
+  const watch = (track: MediaStreamTrack) => {
+    track.addEventListener('ended', () => lose(track));
+    for (const event of ['mute', 'unmute']) {
+      track.addEventListener(event, () => {
+        if (currentTrack() !== track) return;
+        followHold();
+        if (!track.muted) wake();
+      });
+    }
+  };
+
+  /** After a phone call or the background, sound does not always start again by itself. */
+  const wake = () => {
+    meter.resume();
+    playback.wake();
+  };
+
+  const onVisible = () => {
+    if (document.visibilityState !== 'visible') return;
+    wake();
+    followHold();
+    if (!lostInBackground || stream) return;
+    lostInBackground = false;
+    // Without a click the browser may not ask, so otherwise the button to turn it on stays.
+    void isMicrophoneAllowed().then((allowed) => (allowed ? openMic() : undefined));
+  };
 
   const updateDevices = async () => {
     const before = devices;
@@ -337,6 +392,7 @@ export const startCall: StartCall = (
       setMic(choice === 'muted' ? 'muted' : 'on');
       session.setStream(opened);
       meter.add(SELF, opened);
+      followHold();
       // An open microphone is often enough for the browser to allow sound.
       playback.retry();
       void updateDevices();
@@ -371,6 +427,7 @@ export const startCall: StartCall = (
     stopped = true;
     unsubscribe();
     navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
+    document.removeEventListener('visibilitychange', onVisible);
     document.removeEventListener('click', meter.resume);
     document.removeEventListener('keydown', meter.resume);
     closeMic();
@@ -394,6 +451,7 @@ export const startCall: StartCall = (
   const onDeviceChange = () => void updateDevices();
 
   const unsubscribe = session.subscribe(followSession);
+  document.addEventListener('visibilitychange', onVisible);
   document.addEventListener('click', meter.resume);
   document.addEventListener('keydown', meter.resume);
   navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
@@ -422,6 +480,9 @@ export const startCall: StartCall = (
       choose(next);
       setMic(next);
       refresh();
+    },
+    reopenMic: () => {
+      if (stream) void move();
     },
     hear: () => {
       meter.resume();

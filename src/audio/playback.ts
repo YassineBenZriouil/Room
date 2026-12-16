@@ -11,6 +11,8 @@ export interface Playback {
   isBlocked: () => boolean;
   /** Try again, from a click or once the microphone is on. */
   retry: () => void;
+  /** Starts again whatever the system has stopped, for example during a phone call. */
+  wake: () => void;
   stop: () => void;
 }
 
@@ -74,6 +76,9 @@ export function createPlayback(onChange: () => void): Playback {
         const element = elements.get(key);
         if (element) start(key, element);
       }
+    },
+    wake: () => {
+      for (const [key, element] of elements) if (element.paused) start(key, element);
     },
     stop: () => {
       for (const key of [...elements.keys()]) remove(key);

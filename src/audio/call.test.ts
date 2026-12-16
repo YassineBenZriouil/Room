@@ -100,6 +100,65 @@ describe('my microphone', () => {
     expect(session.sent()).toEqual({ stream: null, mic: 'off' });
   });
 
+  it('tells everyone when the system holds it back, and recovers by itself', async () => {
+    const mine = fakeStream();
+    installMicrophone(() => Promise.resolve(mine.stream));
+    const { session, call } = await start('on');
+    const set = (muted: boolean) => {
+      mine.track.muted = muted;
+      mine.track.dispatchEvent(new Event(muted ? 'mute' : 'unmute'));
+    };
+    // A headset that takes over stops it only for a moment.
+    set(true);
+    set(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(call.getSnapshot().held).toBe(false);
+    set(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(call.getSnapshot()).toMatchObject({ mic: 'on', held: true, selfSpeaking: false });
+    expect(session.sent().mic).toBe('muted');
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play');
+    session.receive([{ peerId: 'p1', personId: 'sam', stream: fakeStream().stream }]);
+    play.mockClear();
+    set(false);
+    expect(call.getSnapshot().held).toBe(false);
+    expect(session.sent().mic).toBe('on');
+    // Sound that the phone call stopped is started again too.
+    expect(play).toHaveBeenCalledOnce();
+    expect(onChoice).not.toHaveBeenCalled();
+  });
+
+  it('can be opened again by hand when the system does not give it back', async () => {
+    const devices = installDevices({ microphones: ['built-in'] });
+    const { session, call } = await start('on');
+    const first = devices.opened[0]!;
+    first.muted = true;
+    first.dispatchEvent(new Event('mute'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    call.reopenMic();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(devices.opened).toHaveLength(2);
+    expect(first.readyState).toBe('ended');
+    expect(call.getSnapshot()).toMatchObject({ mic: 'on', held: false, problem: null });
+    expect(session.sent().mic).toBe('on');
+  });
+
+  it('lost in the background, opens again on return', async () => {
+    const devices = installDevices({ microphones: ['built-in'] });
+    const { call } = await start('on');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    devices.broken.add('built-in');
+    devices.opened[0]!.readyState = 'ended';
+    devices.opened[0]!.dispatchEvent(new Event('ended'));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(call.getSnapshot()).toMatchObject({ mic: 'off', problem: 'lost' });
+    devices.broken.clear();
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.getSnapshot()).toMatchObject({ mic: 'on', problem: null });
+  });
+
   it('is released on stop, and when the room turns out to be full', async () => {
     const { close } = installAudioContext(levels);
     const first = fakeStream();
