@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Call, Notice } from '../audio/call';
 import type { MicProblem } from '../audio/microphone';
 import type { ProcessingKey } from '../audio/settings';
-import { MAX_PEOPLE, type Mic, type Quality, type RoomSession, type RoomSnapshot, type UnavailableReason } from '../net';
+import { MAX_PEOPLE, type Gap, type Mic, type Quality, type RoomSession, type RoomSnapshot, type RoomStatus, type UnavailableReason } from '../net';
 import CopyLink from './CopyLink';
 import Icon, { type IconName } from './Icon';
 import QualityBars from './QualityBars';
@@ -17,9 +17,9 @@ interface Props {
 }
 
 const UNAVAILABLE: Record<UnavailableReason, string> = {
-  offline: 'This browser is offline. Check your internet connection, then try again.',
-  relays: 'The public relays that introduce people did not answer. Check your connection, then try again.',
-  timeout: 'No public relay answered within 15 seconds. Check your connection, then try again.',
+  offline: 'This browser is offline. Check your internet connection. Room connects again by itself.',
+  relays: 'The public relays that introduce people did not answer. Check your connection. Room keeps trying by itself.',
+  timeout: 'No public relay answered within 15 seconds. Check your connection. Room keeps trying by itself.',
   insecure: 'Room works only on an HTTPS address or on localhost. Open it there, then try again.',
   setup: 'This browser could not set up the room. Check that site storage is allowed, then try again.',
 };
@@ -54,7 +54,16 @@ function noticeText(notice: Notice): string {
   }
 }
 
-type Voice = Mic | 'speaking' | 'unknown' | 'elsewhere';
+const listNames = new Intl.ListFormat('en', { type: 'conjunction' });
+
+function gapText({ you, names }: Gap): string {
+  const known = names.map((name) => name ?? 'someone without a name');
+  return you
+    ? `You and ${known.join()} cannot hear each other.`
+    : `${listNames.format(known)} cannot hear each other.`.replace(/^s/, 'S');
+}
+
+type Voice = Mic | 'speaking' | 'unknown' | 'elsewhere' | 'reconnecting';
 
 const VOICE: Record<Voice, { icon: IconName; text: string }> = {
   speaking: { icon: 'speaking', text: 'Speaking' },
@@ -62,6 +71,7 @@ const VOICE: Record<Voice, { icon: IconName; text: string }> = {
   muted: { icon: 'micOff', text: 'Muted' },
   off: { icon: 'listening', text: 'Listening' },
   unknown: { icon: 'dashed', text: 'Connecting' },
+  reconnecting: { icon: 'dashed', text: 'Reconnecting' },
   elsewhere: { icon: 'mic', text: 'On in another tab' },
 };
 
@@ -107,17 +117,20 @@ function endingOf({ status, reason }: RoomSnapshot): Ending | null {
       action: 'Try again',
     };
   }
-  if (status === 'unavailable') {
-    return { title: 'Could not connect', text: UNAVAILABLE[reason ?? 'setup'], action: 'Try again' };
+  // The other reasons heal by themselves, so the room stays on the screen.
+  if (status === 'unavailable' && (reason === 'setup' || reason === 'insecure')) {
+    return { title: 'Could not connect', text: UNAVAILABLE[reason], action: 'Try again' };
   }
   return null;
 }
 
-const LIVE: Record<'joining' | 'waiting' | 'connected' | 'blocked', { icon: IconName; text: string }> = {
+const LIVE: Record<Exclude<RoomStatus, 'left' | 'full'>, { icon: IconName; text: string }> = {
   joining: { icon: 'dashed', text: 'Connecting' },
   waiting: { icon: 'circle', text: 'Waiting for others. Share the link.' },
   connected: { icon: 'check', text: 'Connected' },
+  reconnecting: { icon: 'dashed', text: 'Reconnecting' },
   blocked: { icon: 'alert', text: 'Nobody is connected yet.' },
+  unavailable: { icon: 'alert', text: 'Not connected' },
 };
 
 export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCreate }: Props) {
@@ -136,7 +149,8 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
     heading.current?.focus();
   }, [title]);
 
-  const live = ending ? null : LIVE[room.status as keyof typeof LIVE];
+  const live = ending || room.status === 'left' || room.status === 'full' ? null : LIVE[room.status];
+  const isLost = room.status === 'unavailable';
 
   return (
     <section className="stack">
@@ -165,8 +179,48 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
         <>
           <p className="status" role="status">
             <Icon name={live.icon} />
-            <span>{live.text}</span>
+            <span>
+              {live.text}
+              {room.status === 'reconnecting' &&
+                (room.reason === 'offline'
+                  ? '. This browser is offline. The call goes on when your connection is back.'
+                  : '. This happens by itself.')}
+            </span>
           </p>
+
+          {isLost && (
+            <>
+              <p className="notice" role="alert">
+                <Icon name="alert" />
+                <span>{UNAVAILABLE[room.reason ?? 'relays']}</span>
+              </p>
+              {room.reason !== 'offline' && (
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      // This button goes away, so the focus needs another place.
+                      heading.current?.focus();
+                      session.retry();
+                    }}
+                  >
+                    Try again now
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {room.gaps.length > 0 && (
+            <p className="notice" role="alert">
+              <Icon name="alert" />
+              <span>
+                {room.gaps.map(gapText).join(' ')} A network may be blocking the direct connection. Room keeps
+                trying, and another network can help.
+              </span>
+            </p>
+          )}
 
           {room.someoneBlocked && (
             <p className="notice" role="alert">
@@ -232,7 +286,13 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
                   key={person.id}
                   name={person.name ?? 'Someone without a name'}
                   // What is heard counts for more than what was told, so nobody who is heard looks muted.
-                  state={audio.speaking.includes(person.id) ? 'speaking' : (person.mic ?? 'unknown')}
+                  state={
+                    person.connection === 'reconnecting'
+                      ? 'reconnecting'
+                      : audio.speaking.includes(person.id)
+                        ? 'speaking'
+                        : (person.mic ?? 'unknown')
+                  }
                   quality={person.quality}
                 />
               ))}
@@ -246,7 +306,7 @@ export default function RoomScreen({ session, call, onLeave, onJoinAgain, onCrea
             </p>
           )}
 
-          <CopyLink quiet={audio.soundBlocked}>
+          <CopyLink quiet={audio.soundBlocked || isLost}>
             {/* One button for every state, so it keeps the focus when its label changes. */}
             <button
               type="button"

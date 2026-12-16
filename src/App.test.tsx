@@ -85,7 +85,7 @@ describe('screens', () => {
     expect(screen.getByRole('status').textContent).toBe('Connecting');
     update({ status: 'waiting' });
     expect(screen.getByRole('status').textContent).toBe('Waiting for others. Share the link.');
-    update({ status: 'connected', others: [{ id: 'a', name: '<b>Sam</b>', mic: 'muted', quality: null }, { id: 'b', name: null, mic: null, quality: null }] });
+    update({ status: 'connected', others: [{ id: 'a', name: '<b>Sam</b>', connection: 'connected', mic: 'muted', quality: null }, { id: 'b', name: null, connection: 'connected', mic: null, quality: null }] });
     expect(screen.getByRole('status').textContent).toBe('Connected');
     const rows = within(screen.getByRole('list', { name: 'People in the room' })).getAllByRole('listitem');
     expect(rows.map((row) => row.textContent)).toEqual([
@@ -98,7 +98,7 @@ describe('screens', () => {
 
   it('shows a blocked person without hiding the others, and the other-tab note', async () => {
     await joinAs('Ana');
-    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', mic: 'on', quality: null }], someoneBlocked: true, openInAnotherTab: true });
+    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', connection: 'connected', mic: 'on', quality: null }], someoneBlocked: true, openInAnotherTab: true });
     expect(screen.getByRole('alert').textContent).toContain('Could not connect directly to someone');
     expect(screen.getByText('Sam')).toBeTruthy();
     expect(screen.getByText('You also have this room open in another tab.')).toBeTruthy();
@@ -139,14 +139,53 @@ describe('screens', () => {
     expect(reloadPage).toHaveBeenCalledOnce();
   });
 
-  it.each(['relays', 'offline', 'timeout'] as const)('tries again without a reload when unavailable (%s)', async (reason) => {
+  it.each(['relays', 'timeout'] as const)('keeps the room and tries again without a reload (%s)', async (reason) => {
     const user = await joinAs('Ana');
     update({ status: 'unavailable', reason });
+    expect(screen.getByRole('heading', { name: 'Your room' })).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Room keeps trying by itself.');
+    await user.click(button('Try again now'));
+    expect(session().retryCalls()).toBe(1);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your room' }));
+    expect(reloadPage).not.toHaveBeenCalled();
+    expect(sessions).toHaveLength(1);
+  });
+
+  it('explains that this browser is offline, without a button that cannot help', async () => {
+    await joinAs('Ana');
+    update({ status: 'unavailable', reason: 'offline' });
+    expect(screen.getByRole('alert').textContent).toContain('This browser is offline.');
+    expect(screen.queryByRole('button', { name: 'Try again now' })).toBeNull();
+    expect(button('Leave')).toBeTruthy();
+  });
+
+  it('starts again when the room could not be set up', async () => {
+    const user = await joinAs('Ana');
+    update({ status: 'unavailable', reason: 'setup' });
     expect(screen.getByRole('heading', { name: 'Could not connect' })).toBeTruthy();
     await user.click(button('Try again'));
-    expect(reloadPage).not.toHaveBeenCalled();
     expect(sessions).toHaveLength(2);
-    expect(screen.getByRole('status').textContent).toBe('Connecting');
+  });
+
+  it('keeps someone who dropped in the list, and the focus where it was', async () => {
+    await joinAs('Ana');
+    const sam = { id: 'a', name: 'Sam', mic: null, quality: null };
+    update({ status: 'connected', others: [{ ...sam, connection: 'connected' }] });
+    button('Leave').focus();
+    update({ status: 'reconnecting', others: [{ ...sam, connection: 'reconnecting' }] });
+    expect(screen.getByText('Sam').parentElement?.textContent).toBe('SamReconnecting');
+    expect(screen.getByRole('status').textContent).toBe('Reconnecting. This happens by itself.');
+    update({ status: 'reconnecting', reason: 'offline' });
+    expect(screen.getByRole('status').textContent).toContain('This browser is offline.');
+    expect(document.activeElement).toBe(button('Leave'));
+  });
+
+  it('says who cannot hear whom', async () => {
+    await joinAs('Ana');
+    update({ status: 'connected', gaps: [{ you: false, names: ['Sam', 'Lea'] }] });
+    expect(screen.getByRole('alert').textContent).toContain('Sam and Lea cannot hear each other.');
+    update({ gaps: [{ you: true, names: ['Sam'] }] });
+    expect(screen.getByRole('alert').textContent).toContain('You and Sam cannot hear each other.');
   });
 
   it('goes straight back in after a refresh, but not after Leave', async () => {
@@ -194,7 +233,7 @@ describe('screens', () => {
 
   it('keeps sound settings behind one button, and Escape closes them', async () => {
     const user = await joinAs('Ana');
-    update({ status: 'connected', others: [{ id: 'sam', name: 'Sam', mic: 'on', quality: 'fair' }] });
+    update({ status: 'connected', others: [{ id: 'sam', name: 'Sam', connection: 'connected', mic: 'on', quality: 'fair' }] });
     expect(screen.getByText('Fair').textContent).toBe('Connection: Fair');
     expect(screen.queryByRole('region', { name: 'Sound settings' })).toBeNull();
     await user.click(button('Sound'));
@@ -242,7 +281,7 @@ describe('screens', () => {
   it('offers a click when the browser blocks sound', async () => {
     const user = await joinAs('Ana');
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));
-    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', mic: 'on', quality: null }] });
+    update({ status: 'connected', others: [{ id: 'a', name: 'Sam', connection: 'connected', mic: 'on', quality: null }] });
     await act(async () => session().receive([{ peerId: 'p1', personId: 'a', stream: fakeStream().stream }]));
     await user.click(button('Tap to hear the call'));
     expect(screen.queryByRole('button', { name: 'Tap to hear the call' })).toBeNull();

@@ -8,7 +8,7 @@ Open a link and you are in an audio call with 2 to 4 people, with small games to
 | 1 | Open a link and see who is there | Done |
 | 2 | Audio call | Done |
 | 3 | Call quality and devices | Built; 15-minute call and real headset not tested yet |
-| 4 | Connection resilience | Not started |
+| 4 | Connection resilience | Built; a real Wi-Fi drop not tested yet |
 | 5 | Game framework and Connect 4 | Not started |
 | 6 | Draw and guess | Not started |
 | 7 | More games | Not started |
@@ -59,9 +59,19 @@ Checked against the shipped types and code of `trystero`, `@trystero-p2p/nostr` 
 
 **Leaving and coming back**
 - `await room.leave()` tells the others straight away. Closing a tab does the same through `beforeunload`, which phones often skip.
-- If a connection just dies, the person leaves about 5 seconds after the browser reports it as disconnected (about 10 seconds in total, measured in phase 1).
+- By itself, Trystero drops a connection 5 seconds after the browser reports it as disconnected, about 10 seconds into an outage. Room changes this (phase 4, see below).
 - **Going back into the same room within about a minute needs a page reload** (measured in phase 1). Trystero keeps one `peerId` per page load and relays repeat the last 60 seconds of messages, so the returning peer can get stuck on old offers: it took up to 68 seconds. After a reload it took under half a second, so "Join again" and "Try again" on a full room reload the page and go straight back in.
+- That problem is about opening the room again in the same page. A room that stays open through a network drop does not need a reload (measured in phase 4).
 - There is no "reconnecting" or "reconnected" event. A returning person is a new `onUserJoin` with the same `userId`.
+
+**Network drops** (measured in phase 4, Chromium, real relays)
+- Left alone, the browser heals the same connection after an outage of up to about 15 seconds, in under 1 second. It calls the connection disconnected after 5 to 8 seconds, and failed 10 seconds later. After that, only a new connection helps.
+- Trystero alone closes at about 10 seconds, in the middle of that. When one side closes and the other heals, they miss each other: 2 of 12 runs of a 10-second drop took 14 and 70 seconds.
+- Relays repeat the last minute to someone who returns. A drop of more than 15 seconds then sometimes took up to 68 seconds to heal. This fits Trystero answering an offer that died with the old connection, but that was read from the code and the timing, not seen directly. It needs a drop within about a minute of the last connection. Refusing used offers and giving up stuck attempts after 10 seconds ended it.
+- `src/net/steady.ts` deals with both through `rtcPolyfill`, a supported setting. Check it again when Trystero changes.
+- Trystero opens its relay sockets again by itself, with waits that grow to a minute, and at once when the browser comes back online. `setRelayConnectivity('offline')` then `('auto')` forces it, and also announces me again. Calls are not touched. Doing this often makes relays answer 429.
+- A connection that is replaced always gives `onPeerLeave` first, so sound and microphone state are sent again. After healing in place, nothing needs to be sent again.
+- `makeUserState` values do not travel through other people: without a direct connection there is no name. So people tell each other names and who they reach.
 
 **Audio** (checked in phase 2)
 - `addStream` without a target also sends to my own other tabs, so always pass `{target: peerId}`. `onPeerStream` gives the `peerId` and `userId`.
@@ -97,7 +107,8 @@ Connection states, always shown as text:
 | Waiting | A relay is open, no other person connected | "Waiting for others. Share the link." |
 | Connected | At least one other person connected | "Connected" and the list |
 | Room full | `room-full` and zero peers | "This room is full", with "Try again". The session calls `leave()` first. |
-| Relays unavailable | `relay-failed`, the browser is offline, or the 15 seconds ran out | What happened, with "Try again" |
+| Reconnecting | Nobody can be reached, and someone was connected less than 45 seconds ago (phase 4) | "Reconnecting", and the people stay in the list |
+| Relays unavailable | `relay-failed`, the browser is offline, or the 15 seconds ran out | What happened. The room stays on the screen and keeps trying; "Try again now" does it at once |
 | Connection blocked | `peer-connect-failed` and that person is still not connected | "Could not connect directly to someone", without hiding people who are connected |
 | Left | The user pressed "Leave" | "You left", with "Join again" |
 
@@ -109,7 +120,7 @@ Connection states, always shown as text:
 **Done when**
 - [x] `typecheck`, `lint`, `test` and `build` pass.
 - [x] Two separate browser profiles on one computer see each other's names through the real public relays.
-- [x] "Leave" removes the person on the other side promptly. Closing the tab also removes them.
+- [x] "Leave" removes the person on the other side promptly. Closing the tab also removes them. (Since phase 4 after 45 seconds, because closing looks the same as refreshing.)
 - [x] Refreshing does not leave a duplicate person in the list.
 - [x] A fifth person sees "This room is full", and the four inside see no change.
 - [x] With relays blocked, the app shows an error and "Try again", not an endless wait.
@@ -169,10 +180,15 @@ Connection states, always shown as text:
 **Tests:** goodbye versus drop; hold, return and expiry with fake timers; retry waits; incomplete group detection; last-place race.
 
 **Done when**
-- [ ] Wi-Fi off for 10 seconds and on again brings the call back without a refresh.
-- [ ] A refresh during a call returns the person to the same place, with their name.
-- [ ] A blocked connection gives a plain explanation, not silence.
-- [ ] If tests show TURN is needed, the options and their cost are given to the user. **Adding a TURN service needs the user's approval.**
+- [ ] Wi-Fi off for 10 seconds and on again brings the call back without a refresh. (Works when emulated: Chromium drops every WebRTC packet of one side and reports the browser as offline. Sound was back both ways within 1.3 seconds in all 6 runs of 10 seconds, and within 2.6 seconds in 18 runs of 15 to 25 seconds. Real Wi-Fi also takes the network address away, which was not tested.)
+- [x] A refresh during a call returns the person to the same place, with their name.
+- [x] A blocked connection gives a plain explanation, not silence.
+- [x] If tests show TURN is needed, the options and their cost are given to the user. (Tests on one computer cannot show the need. The options are in `docs/TURN.md`.) **Adding a TURN service needs the user's approval.**
+
+**What was decided while building**
+- A dropped person is held for 45 seconds (`HOLD_MS`), counted from the first silence. Someone who pressed "Leave" goes at once. A newcomer gets a held place only when the room has no other.
+- No automatic reload. The in-page recovery was enough in every run, and a reload would lose the microphone in browsers that ask for it each time.
+- Too many people after a race: the one whom the fewest others reach gives up the place, and sees "This room is full". Everyone works this out from the same lists.
 
 **Try it:** turn Wi-Fi off and on during a call, then refresh one browser.
 
@@ -183,7 +199,7 @@ Connection states, always shown as text:
 - Game contract, with no networking inside: `id`, `name`, player counts, `setup(players, seed)`, `applyMove(state, move, player)` and `result(state)`. Illegal moves are refused, and state is plain JSON.
 - Game table: choose a game, take a seat, watch if there are no seats, play again, stop.
 - One host per game. Players send moves with `makeAction`; the host checks them and publishes the result with `makeState`, including a game ID, a move number and the current host.
-- Handover: the shared state stays in the room when the host leaves, so the next seated player, in a fixed order, takes over from it. A player who drops keeps their seat for the phase 4 hold time.
+- Handover: the shared state stays in the room when the host leaves, so the next seated player, in a fixed order, takes over from it. A player who drops keeps their seat for the phase 4 hold time: `HOLD_MS`, with `connection: 'reconnecting'` on the person.
 - Trystero's `roles()` plug-in is not used. Its admin is permanent and cannot be handed over, and it adds the host's ID to the room code. This means a modified browser could cheat, which is accepted for a game among friends.
 - Connect 4: solid discs against ring discs, the winning line marked by shape, and full keyboard play.
 

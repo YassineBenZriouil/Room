@@ -2,6 +2,7 @@ export type RoomStatus =
   | 'joining'
   | 'waiting'
   | 'connected'
+  | 'reconnecting'
   | 'blocked'
   | 'full'
   | 'unavailable'
@@ -14,15 +15,27 @@ export type Mic = 'on' | 'muted' | 'off';
 
 export type Quality = 'good' | 'fair' | 'weak';
 
+/** 'reconnecting' means their connection dropped and their place in the list is held for HOLD_MS. */
+export type Connection = 'connected' | 'reconnecting';
+
 export interface Person {
   /** The person, not the tab: a refresh keeps it. */
   id: string;
   /** Null until a valid name has arrived. */
   name: string | null;
+  connection: Connection;
   /** All their tabs together. Null until every tab has told its state, unless one is on. */
   mic: Mic | null;
   /** The connection between us. Null until it has been measured. */
   quality: Quality | null;
+}
+
+/** Two people in the room with no connection to each other. Their names, null when not known. */
+export interface Gap {
+  /** Set when one of the two is me. */
+  you: boolean;
+  /** One name when one of the two is me, otherwise both. */
+  names: readonly (string | null)[];
 }
 
 /** Sound from one tab of another person. */
@@ -34,12 +47,15 @@ export interface RemoteStream {
 
 export interface RoomSnapshot {
   status: RoomStatus;
-  /** Set only when status is 'unavailable'. */
+  /** Set when status is 'unavailable', and 'offline' may also come with 'reconnecting'. */
   reason: UnavailableReason | null;
   selfName: string;
+  /** Also people who are reconnecting. Their place in the list stays the same. */
   others: readonly Person[];
   /** Someone was found, but the direct connection to them failed. */
   someoneBlocked: boolean;
+  /** Parts of the group that have stayed without a connection for a while. */
+  gaps: readonly Gap[];
   openInAnotherTab: boolean;
   /** Another tab of mine is sending sound, whatever this tab does. */
   liveInAnotherTab: boolean;
@@ -61,6 +77,8 @@ export interface RoomSession {
   setMic: (mic: Mic) => void;
   /** Never includes my own other tabs. Subscribers are told when it changes. */
   getStreams: () => readonly RemoteStream[];
+  /** Looks for the relays again at once. It also happens by itself, with growing waits. */
+  retry: () => void;
   leave: () => Promise<void>;
 }
 

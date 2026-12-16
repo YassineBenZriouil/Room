@@ -1,9 +1,14 @@
-import { getRelaySockets, joinRoom } from 'trystero';
+import { getRelaySockets, joinRoom, setRelayConnectivity } from 'trystero';
 import { isCleanName } from '../room/name';
+import { findGaps, findSurplus, isGroupReport, type GroupReport, type Reach } from './group';
+import { createRoster, type Present } from './hold';
 import { micOfPerson } from './mic';
 import { createQualityTracker, readStats, worst, type Sample } from './quality';
+import { createRetry } from './retry';
 import { deriveStatus, wasTurnedAway, type RoomFacts } from './status';
-import type { Connect, Mic, Person, Quality, RemoteStream, RoomSnapshot } from './types';
+import { isQuiet, steadyConnection } from './steady';
+import { readTurnConfig } from './turn';
+import type { Connect, Gap, Mic, Person, Quality, RemoteStream, RoomSnapshot } from './types';
 
 /**
  * Never change this after release: versions with different IDs cannot meet. It also decides which
@@ -22,6 +27,11 @@ const MEASURE_MS = 3_000;
 // Trystero's ping never gives up by itself.
 const PING_TIMEOUT_MS = 4_000;
 const TELL_TIMEOUT_MS = 5_000;
+// A goodbye to someone who cannot be reached must not keep me from leaving.
+const GOODBYE_TIMEOUT_MS = 300;
+// Lists from different people arrive at different moments, so nothing is decided on a short glimpse.
+const SURPLUS_SETTLE_MS = 3_000;
+const GAP_SETTLE_MS = 10_000;
 
 type Profile = { name: string };
 type Voice = { mic: Mic };
@@ -37,6 +47,14 @@ const hasOpenRelay = () =>
 const isMic = (value: unknown): value is Mic => value === 'on' || value === 'muted' || value === 'off';
 const isVoice = (value: unknown): value is Voice =>
   typeof value === 'object' && value !== null && Object.keys(value).length === 1 && 'mic' in value && isMic(value.mic);
+
+/** Opens every relay connection again, which also announces me again. Calls are not touched. */
+const reopenRelays = () => {
+  setRelayConnectivity('offline');
+  setRelayConnectivity('auto');
+};
+
+const turnConfig = readTurnConfig(import.meta.env.VITE_TURN_CONFIG as string | undefined);
 
 /** Infinity when the other side does not answer in time, null when they have just gone. */
 const ping = (room: Room, peerId: string): Promise<number | null> => {
@@ -61,8 +79,18 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   const listeners = new Set<() => void>();
   const cleanups: (() => void)[] = [];
   const blocked = new Map<string, number>();
-  // First seen first, so that a refresh does not move a person in the list.
-  const order: string[] = [];
+  const roster = createRoster(MAX_PEOPLE - 1);
+  // Tabs that were connected before. If one fails to come back, its network is not the reason.
+  const known = new Set<string>();
+  const goodbyes = new Set<string>();
+  // What each tab of another person last said about who reaches whom.
+  const reports = new Map<string, GroupReport>();
+  const toldReport = new Map<string, string>();
+  const gapsSince = new Map<string, number>();
+  const retry = createRetry();
+  let surplusSince: number | null = null;
+  let tellReport: (peerId: string, report: GroupReport) => Promise<unknown> = () => Promise.resolve();
+  let sayGoodbye: () => Promise<unknown> = () => Promise.resolve();
 
   let room: Room | null = null;
   let readName: (id: string) => string | null = () => null;
@@ -87,31 +115,76 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   let lastRelayAt = Date.now();
   let leaving: Promise<void> | null = null;
 
-  const readOthers = (): Person[] => {
+  const isPeerQuiet = (peerId: string) => isQuiet(room?.getPeers()[peerId]?.connection ?? null);
+
+  const readPresent = (): Present[] =>
+    Object.entries(room?.getUsers() ?? {}).map(([id, { peerIds }]) => ({
+      id,
+      name: readName(id),
+      quiet: peerIds.every(isPeerQuiet),
+    }));
+
+  const readOthers = (now: number): Person[] => {
     const users = room?.getUsers() ?? {};
-    const ids = Object.keys(users);
-    for (const id of ids) if (!order.includes(id)) order.push(id);
-    return order
-      .filter((id) => ids.includes(id))
-      .map((id) => {
-        const tabs = users[id]?.peerIds ?? [];
-        return {
-          id,
-          name: readName(id),
-          mic: micOfPerson(tabs.map((peerId) => mics.get(peerId) ?? null)),
-          quality: worst(tabs.flatMap((peerId) => qualities.get(peerId) ?? [])),
-        };
-      });
+    return roster.update(readPresent(), now).map(({ id, name, since }) => {
+      const tabs = users[id]?.peerIds ?? [];
+      if (since !== null) return { id, name, connection: 'reconnecting', mic: null, quality: null };
+      return {
+        id,
+        name,
+        connection: 'connected',
+        mic: micOfPerson(tabs.map((peerId) => mics.get(peerId) ?? null)),
+        quality: worst(tabs.flatMap((peerId) => qualities.get(peerId) ?? [])),
+      };
+    });
   };
+
+  /** Who reaches whom: my own list, and what the people I reach say about themselves and others. */
+  const readReach = (): Reach => {
+    if (!room || selfId === null) return {};
+    const users = room.getUsers();
+    const mine = readPresent().flatMap(({ id, quiet }) => (quiet ? [] : [id]));
+    const reach: Record<string, readonly string[]> = { [selfId]: mine };
+    const messages = mine.flatMap((id) =>
+      (users[id]?.peerIds ?? []).flatMap((peerId) => {
+        const said = reports.get(peerId)?.reach;
+        return said ? [{ id, said }] : [];
+      }),
+    );
+    for (const { id, said } of messages) {
+      reach[id] = [...new Set([...(reach[id] ?? []), ...(said[id] ?? [])])];
+    }
+    // About people I do not reach myself, I only have the word of others.
+    for (const { said } of messages) {
+      for (const [id, ids] of Object.entries(said)) reach[id] ??= ids;
+    }
+    return reach;
+  };
+
+  /** Their own word first, then what others say. */
+  const nameOf = (id: string): string | null =>
+    readName(id) ?? [...reports.values()].find(({ names }) => Object.hasOwn(names, id))?.names[id] ?? null;
+
+  /** Gaps that have lasted. Someone I am waiting for is already shown as reconnecting. */
+  const readGaps = (others: readonly Person[], now: number): Gap[] =>
+    [...gapsSince].flatMap(([key, since]) => {
+      const pair = key.split(',');
+      const rest = pair.filter((id) => id !== selfId);
+      const waiting = others.some(({ id, connection }) => connection === 'reconnecting' && rest.includes(id));
+      if (waiting || now - since < GAP_SETTLE_MS) return [];
+      return [{ you: rest.length < pair.length, names: rest.map(nameOf) }];
+    });
 
   const read = (): RoomSnapshot => {
     const active = ended === null && broken === null;
-    const others = active ? readOthers() : [];
+    const now = Date.now();
+    const others = active ? readOthers(now) : [];
+    const reached = others.filter(({ connection }) => connection === 'connected').length;
+    const gaps = active ? readGaps(others, now) : [];
     const myTabs =
       active && room && selfId !== null
         ? Object.entries(room.getPeers()).flatMap(([peerId, { userId }]) => (userId === selfId ? [peerId] : []))
         : [];
-    const now = Date.now();
     const relayOpen = active && room !== null && hasOpenRelay();
     if (relayOpen) {
       lastRelayAt = now;
@@ -122,7 +195,8 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       ...deriveStatus({
         ended,
         broken,
-        otherCount: others.length,
+        otherCount: reached,
+        heldCount: others.length - reached,
         blockedCount: blocked.size,
         online: navigator.onLine,
         relayOpen,
@@ -131,7 +205,9 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       }),
       selfName,
       others,
-      someoneBlocked: active && blocked.size > 0,
+      // When the room is full, it was someone who was turned away.
+      someoneBlocked: active && blocked.size > 0 && reached < MAX_PEOPLE - 1 && !gaps.some(({ you }) => you),
+      gaps,
       openInAnotherTab: myTabs.length > 0,
       liveInAnotherTab: myTabs.some((peerId) => mics.get(peerId) === 'on'),
     };
@@ -171,6 +247,51 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
     }
   };
 
+  /** Tells the people I reach who reaches whom, when that changes. Own tabs need no telling. */
+  const tellGroup = (reach: Reach) => {
+    if (!room || leaving || selfId === null) return;
+    const direct = reach[selfId] ?? [];
+    const report: GroupReport = {
+      reach: Object.fromEntries([selfId, ...direct].flatMap((id) => (reach[id] ? [[id, reach[id]]] : []))),
+      names: Object.fromEntries(
+        direct.flatMap((id) => {
+          const name = readName(id);
+          return name === null ? [] : [[id, name]];
+        }),
+      ),
+    };
+    const text = JSON.stringify(report);
+    for (const [peerId, { userId }] of Object.entries(room.getPeers())) {
+      if (userId === selfId || toldReport.get(peerId) === text) continue;
+      toldReport.set(peerId, text);
+      tellReport(peerId, report).catch(() => {
+        if (toldReport.get(peerId) === text) toldReport.delete(peerId);
+      });
+    }
+  };
+
+  /** Finds missing connections and one person too many, once they have lasted. */
+  const checkGroup = () => {
+    if (!room || leaving || selfId === null) return;
+    const now = Date.now();
+    const reach = readReach();
+    tellGroup(reach);
+
+    const found = new Set(findGaps(selfId, reach).map((pair) => pair.join()));
+    for (const key of gapsSince.keys()) if (!found.has(key)) gapsSince.delete(key);
+    for (const key of found) if (!gapsSince.has(key)) gapsSince.set(key, now);
+    const mine = [...found].some((key) => key.split(',').includes(selfId ?? ''));
+    // Everyone I was with is gone, so it may be me they cannot find.
+    const isAlone = Object.keys(room.getPeers()).length === 0 && snapshot.others.length > 0;
+    if (retry.due((mine || isAlone) && navigator.onLine, now)) reopenRelays();
+
+    if (!findSurplus(reach, MAX_PEOPLE).includes(selfId)) surplusSince = null;
+    else if (now - (surplusSince ??= now) >= SURPLUS_SETTLE_MS) {
+      ended = 'full';
+      void closeRoom();
+    }
+  };
+
   const measureAll = async () => {
     if (measuring || !room || leaving) return;
     measuring = true;
@@ -193,6 +314,7 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   const refresh = () => {
     tellMic();
     sendStream();
+    checkGroup();
     const next = read();
     // React compares snapshots by identity, so an unchanged one must stay the same object.
     if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
@@ -214,7 +336,13 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
     trackers.clear();
     qualities.clear();
     outgoing = null;
-    const done = room ? room.leave().catch(() => {}) : Promise.resolve();
+    reports.clear();
+    toldReport.clear();
+    gapsSince.clear();
+    const current = room;
+    const goodbye = current && Object.keys(current.getPeers()).length > 0 ? sayGoodbye() : null;
+    const close = () => current?.leave().catch(() => {}) ?? Promise.resolve();
+    const done = goodbye ? goodbye.then(close) : close();
     leaving = done;
     previousLeave = Promise.all([previousLeave, done]);
     return done;
@@ -230,7 +358,17 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
   const start = () => {
     if (ended || broken) return;
     try {
-      const joined = joinRoom({ appId: APP_ID, maxUsers: MAX_PEOPLE, identity: 'local' }, code);
+      const steady = steadyConnection();
+      const joined = joinRoom(
+        {
+          appId: APP_ID,
+          maxUsers: MAX_PEOPLE,
+          identity: 'local',
+          ...(steady && { rtcPolyfill: steady }),
+          ...(turnConfig.length > 0 && { turnConfig }),
+        },
+        code,
+      );
       room = joined;
 
       // Set before anyone can connect, so the name arrives with the person.
@@ -252,6 +390,16 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       const voice = joined.makeAction<Voice, boolean>('mic', { kind: 'request' });
       tell = (peerId, value) => voice.request(value, { target: peerId, timeoutMs: TELL_TIMEOUT_MS });
 
+      const group = joined.makeAction<GroupReport>('group');
+      tellReport = (peerId, report) => group.send(report, { target: peerId });
+
+      const goodbye = joined.makeAction<boolean>('goodbye');
+      sayGoodbye = () =>
+        Promise.race([
+          goodbye.send(true).catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, GOODBYE_TIMEOUT_MS)),
+        ]);
+
       cleanups.push(
         profile.onChange(refresh),
         voice.onRequest((value, { peerId }) => {
@@ -260,13 +408,26 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
           refresh();
           return true;
         }),
+        group.onMessage((report: unknown, { peerId }) => {
+          if (!isGroupReport(report)) return;
+          reports.set(peerId, report);
+          refresh();
+        }),
+        // Trystero's own leave follows at once, but a refresh sends that one too.
+        goodbye.onMessage((_, { peerId }) => {
+          goodbyes.add(peerId);
+        }),
         joined.onUserJoin(refresh),
         joined.onUserLeave(refresh),
         joined.onPeerJoin(({ peerId }) => {
           blocked.delete(peerId);
+          known.add(peerId);
           refresh();
         }),
-        joined.onPeerLeave(({ peerId }) => {
+        joined.onPeerLeave(({ peerId, userId }) => {
+          if (goodbyes.delete(peerId) && !(userId in joined.getUsers())) roster.forget(userId);
+          reports.delete(peerId);
+          toldReport.delete(peerId);
           sentTo.delete(peerId);
           mics.delete(peerId);
           told.delete(peerId);
@@ -296,7 +457,7 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
               relayFailed = true;
               break;
             case 'peer-connect-failed':
-              blocked.set(error.peerId, Date.now());
+              if (!known.has(error.peerId)) blocked.set(error.peerId, Date.now());
               break;
             default:
               return;
@@ -379,6 +540,13 @@ export const connectWithTrystero: Connect = ({ code, name }) => {
       tellMic();
     },
     getStreams: () => [...streams.values()].filter(({ personId }) => personId !== selfId),
+    retry: () => {
+      if (ended || broken || !navigator.onLine) return;
+      relayFailed = false;
+      lastRelayAt = Date.now();
+      reopenRelays();
+      refresh();
+    },
     leave: () => {
       ended = 'left';
       const done = closeRoom();

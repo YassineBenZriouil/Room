@@ -4,6 +4,7 @@ import type { ConnectOptions, Mic, RemoteStream, RoomSession, RoomSnapshot } fro
 export interface FakeSession extends RoomSession {
   readonly options: ConnectOptions;
   readonly leaveCalls: () => number;
+  readonly retryCalls: () => number;
   update: (change: Partial<RoomSnapshot>) => void;
   /** What I am sending and telling others. */
   readonly sent: () => { stream: MediaStream | null; mic: Mic };
@@ -14,6 +15,7 @@ export interface FakeSession extends RoomSession {
 export function createFakeSession(options: ConnectOptions): FakeSession {
   const listeners = new Set<() => void>();
   let leaves = 0;
+  let retries = 0;
   let stream: MediaStream | null = null;
   let mic: Mic = 'off';
   const replaced: [MediaStreamTrack, MediaStreamTrack][] = [];
@@ -24,6 +26,7 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
     selfName: options.name,
     others: [],
     someoneBlocked: false,
+    gaps: [],
     openInAnotherTab: false,
     liveInAnotherTab: false,
   };
@@ -36,6 +39,7 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
   return {
     options,
     leaveCalls: () => leaves,
+    retryCalls: () => retries,
     update,
     sent: () => ({ stream, mic }),
     replaced: () => replaced,
@@ -60,10 +64,13 @@ export function createFakeSession(options: ConnectOptions): FakeSession {
       mic = next;
     },
     getStreams: () => streams,
+    retry: () => {
+      retries += 1;
+    },
     leave: () => {
       leaves += 1;
       streams = [];
-      update({ status: 'left', reason: null, others: [], someoneBlocked: false, openInAnotherTab: false, liveInAnotherTab: false });
+      update({ status: 'left', reason: null, others: [], someoneBlocked: false, gaps: [], openInAnotherTab: false, liveInAnotherTab: false });
       return Promise.resolve();
     },
   };

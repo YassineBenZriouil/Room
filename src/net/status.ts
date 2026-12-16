@@ -8,7 +8,10 @@ export interface RoomFacts {
   ended: 'left' | 'full' | null;
   /** The room could not be set up at all. */
   broken: 'insecure' | 'setup' | null;
+  /** People I have a working connection to. */
   otherCount: number;
+  /** People whose connection dropped a moment ago. */
+  heldCount: number;
   blockedCount: number;
   online: boolean;
   relayOpen: boolean;
@@ -30,6 +33,7 @@ export function deriveStatus(facts: RoomFacts): DerivedStatus {
   if (facts.broken) return unavailable(facts.broken);
   // Relays only introduce people, so losing them does not matter to people already connected.
   if (facts.otherCount > 0) return plain('connected');
+  if (facts.heldCount > 0) return { status: 'reconnecting', reason: facts.online ? null : 'offline' };
   if (!facts.online) return unavailable('offline');
   if (facts.relayOpen) return plain(facts.blockedCount > 0 ? 'blocked' : 'waiting');
   if (facts.relayFailed) return unavailable('relays');
